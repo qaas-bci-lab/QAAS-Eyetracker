@@ -368,7 +368,8 @@ class MainActivity : Activity() {
     private fun editScheme(original:CaptureScheme,isNew:Boolean=false){
         val mode=state.mode
         SchemeEditor(this,mode,original,{callback->imageAction=callback;val intent=Intent(Intent.ACTION_OPEN_DOCUMENT).apply{type="image/*";addCategory(Intent.CATEGORY_OPENABLE);addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)};try{startActivityForResult(intent,63)}catch(error:Exception){imageAction=null;throw error}}){draft->
-            if(state.schemesForMode(mode).any{it.id!=draft.id && it.name==draft.name})throw IllegalArgumentException("该方案名称已存在")
+            if(state.schemesForMode(mode).any{it.id!=draft.id && it.displayName(mode)==draft.displayName(mode)})
+                throw IllegalArgumentException(if(mode=="test")"相同名称和随机种子的方案已存在" else "该方案名称已存在")
             commit{val values=state.schemesForMode(mode);val index=if(isNew)-1 else values.indexOfFirst{it.id==draft.id};if(index<0)values.add(draft) else values[index]=draft;state.selectedSchemeIds[mode]=draft.id};showHome()
         }.show()
     }

@@ -13,7 +13,6 @@ import android.text.Editable
 import android.text.InputType
 import android.text.TextWatcher
 import android.view.Gravity
-import android.view.MotionEvent
 import android.view.View
 import android.view.ViewGroup
 import android.view.WindowManager
@@ -115,7 +114,6 @@ class SchemeEditor(
             numberBox("横向位置（0–1）", "target_x", draft.targetX, minimum = 0.0, maximum = 1.0) { value, scheme -> scheme.targetX = value },
             numberBox("纵向位置（0–1）", "target_y", draft.targetY, minimum = 0.0, maximum = 1.0) { value, scheme -> scheme.targetY = value }
         )
-        addButton("预览并设置位置", "preview") { showPreview() }
 
         error = NativeStyle.text(activity, "", 14f).apply {
             contentDescription = "scheme.error"; setTextColor(NativeStyle.danger)
@@ -277,10 +275,6 @@ class SchemeEditor(
         buttonTintList = ColorStateList.valueOf(NativeStyle.blue); isChecked = selected
         contentDescription = "scheme.$key"; form.addView(this, LinearLayout.LayoutParams(-1, dp(48)))
         writers.add { write(isChecked, it) }
-    }
-    private fun addButton(caption: String, key: String, action: () -> Unit): Button = NativeStyle.button(activity, caption).apply {
-        contentDescription = "scheme.$key"; setOnClickListener { action() }
-        form.addView(this, LinearLayout.LayoutParams(-1, dp(48)).apply { bottomMargin = dp(12) })
     }
 
     private fun duration(label: String, key: String, value: Double, active: () -> Boolean = { true }, write: (Double, CaptureScheme) -> Unit): Pair<LinearLayout, EditText> {
@@ -461,70 +455,6 @@ class SchemeEditor(
             try { Color.parseColor(chosen) } catch (_: Exception) { throw FieldError("$label：请选择有效颜色", swatch) }
             write(chosen, scheme)
         }
-    }
-    private fun showPreview() {
-        try {
-            val previewScheme = collect().also { it.validate() }
-            if (previewScheme.backgroundMode == "image" && previewScheme.backgroundImageUri.isBlank()) throw FieldError("请先选择背景图片", inputs.getValue("background_image_uri"))
-            val drawing = StimulusDrawing(activity, previewScheme.backgroundColor, if (previewScheme.backgroundMode == "image") previewScheme.backgroundImageUri else "")
-            drawing.requireReady()
-            val preview = PointPreview(activity, drawing, previewScheme)
-            val generation = formGeneration
-            val owner = dialog
-            val panel = NativeStyle.column(activity, 24)
-            val ratio = activity.resources.displayMetrics.widthPixels.toFloat() / activity.resources.displayMetrics.heightPixels
-            val availableHeight = (activity.resources.displayMetrics.heightPixels - dp(210)).coerceAtLeast(dp(100))
-            val width = min(min(activity.resources.displayMetrics.widthPixels - dp(104), dp(900)), (availableHeight * ratio).toInt())
-            val height = (width / ratio).toInt()
-            panel.addView(preview, LinearLayout.LayoutParams(width, height))
-            val popup = AlertDialog.Builder(activity).setTitle("预览与标注位置").setView(panel).setNegativeButton("取消", null).setPositiveButton("使用此位置", null).create()
-            popup.setOnShowListener {
-                popup.window?.setBackgroundDrawable(NativeStyle.shape(activity))
-                popup.window?.setLayout(width + dp(48), -2)
-                popup.getButton(AlertDialog.BUTTON_NEGATIVE).apply { contentDescription = "scheme.preview.cancel"; minHeight = dp(48) }
-                popup.getButton(AlertDialog.BUTTON_POSITIVE).apply {
-                    contentDescription = "scheme.preview.apply"; minHeight = dp(48)
-                    setOnClickListener {
-                        if (isCurrentForm(generation, owner)) {
-                            inputs.getValue("target_x").setText(format(preview.xValue)); inputs.getValue("target_y").setText(format(preview.yValue))
-                        }
-                        popup.dismiss()
-                    }
-                }
-            }
-            popup.show()
-        } catch (cause: Exception) { showError(cause) }
-    }
-    private inner class PointPreview(context: Context, private val drawing: StimulusDrawing, private val scheme: CaptureScheme) : View(context) {
-        var xValue = scheme.targetX; private set
-        var yValue = scheme.targetY; private set
-        private val paint = Paint(Paint.ANTI_ALIAS_FLAG)
-        init { contentDescription = "scheme.preview.canvas"; isClickable = true; isFocusable = true }
-        override fun onDraw(canvas: Canvas) {
-            drawing.draw(canvas, width, height)
-            val fixation = mode != "test"
-            val extent = (if (fixation) scheme.fixationSizePx else scheme.targetSizePx) * scheme.displayScale.toFloat() * width / activity.resources.displayMetrics.widthPixels
-            val x = (xValue * width).toFloat(); val y = (yValue * height).toFloat()
-            paint.color = Color.parseColor(if (fixation) scheme.fixationColor else scheme.targetColor)
-            paint.strokeWidth = (if (fixation) scheme.fixationStrokePx else scheme.targetStrokePx) * scheme.displayScale.toFloat() * width / activity.resources.displayMetrics.widthPixels
-            paint.strokeCap = Paint.Cap.BUTT
-            when (if (fixation) scheme.fixationShape else scheme.targetShape) {
-                "dot" -> canvas.drawCircle(x, y, extent / 2, paint)
-                "countdown" -> { paint.color = drawing.countdownColor(x, y, width, height); paint.textAlign = Paint.Align.CENTER; paint.textSize = extent; canvas.drawText("3", x, y - (paint.ascent() + paint.descent()) / 2, paint) }
-                else -> { canvas.drawLine(x - extent / 2, y, x + extent / 2, y, paint); canvas.drawLine(x, y - extent / 2, x, y + extent / 2, paint) }
-            }
-        }
-        override fun onTouchEvent(event: MotionEvent): Boolean {
-            if (event.action == MotionEvent.ACTION_DOWN || event.action == MotionEvent.ACTION_MOVE || event.action == MotionEvent.ACTION_UP) {
-                xValue = (event.x / width.coerceAtLeast(1)).toDouble().coerceIn(0.0, 1.0)
-                yValue = (event.y / height.coerceAtLeast(1)).toDouble().coerceIn(0.0, 1.0)
-                invalidate(); if (event.action == MotionEvent.ACTION_UP) performClick()
-                return true
-            }
-            return super.onTouchEvent(event)
-        }
-        override fun performClick(): Boolean { super.performClick(); return true }
-        override fun onDetachedFromWindow() { drawing.release(); super.onDetachedFromWindow() }
     }
     private fun showError(cause: Exception) {
         if (building || !::error.isInitialized) return

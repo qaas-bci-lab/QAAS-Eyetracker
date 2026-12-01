@@ -20,7 +20,7 @@ object SchemeDefaults {
     }
     fun resetDraft(mode: String, current: CaptureScheme, editedName: String = current.name): CaptureScheme {
         require(mode == "experiment" || mode == "test") { "方案类型无效" }
-        return CaptureScheme.factory(mode).apply {
+        return CaptureScheme.factory(mode, current.id == CaptureScheme.builtInId(mode,true)).apply {
             id = current.id
             name = editedName
         }

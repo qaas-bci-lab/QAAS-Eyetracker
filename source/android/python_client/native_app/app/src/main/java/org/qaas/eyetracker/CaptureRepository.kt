@@ -10,13 +10,14 @@ import java.util.UUID
 data class CaptureState(
     var settings: CaptureSettings = CaptureSettings(),
     val people: MutableList<CaptureParticipant> = mutableListOf(),
-    val experimentSchemes: MutableList<CaptureScheme> = mutableListOf(CaptureScheme.factory()),
-    val testSchemes: MutableList<CaptureScheme> = mutableListOf(CaptureScheme.factory("test")),
-    val selectedSchemeIds: MutableMap<String,String> = mutableMapOf("experiment" to "default", "test" to "default-test"),
+    val experimentSchemes: MutableList<CaptureScheme> = CaptureScheme.builtIns(),
+    val testSchemes: MutableList<CaptureScheme> = CaptureScheme.builtIns("test"),
+    val selectedSchemeIds: MutableMap<String,String> = mutableMapOf("experiment" to CaptureScheme.builtInId(), "test" to CaptureScheme.builtInId("test")),
     var selectedParticipantId: String = "", var mode: String = "experiment",
     private val source: JSONObject = JSONObject(), var schemeDefaultsVersion: Int = SCHEME_DEFAULTS_VERSION,
     var testLayoutDefaultsVersion: Int = TEST_LAYOUT_DEFAULTS_VERSION,
-    var testTimingDefaultsVersion: Int = TEST_TIMING_DEFAULTS_VERSION
+    var testTimingDefaultsVersion: Int = TEST_TIMING_DEFAULTS_VERSION,
+    var builtInSchemeDefaultsVersion: Int = BUILTIN_SCHEME_DEFAULTS_VERSION
 ) {
     fun schemesForMode(mode: String = this.mode): MutableList<CaptureScheme> = if(mode=="test") testSchemes else experimentSchemes
     fun schemeForMode(mode: String = this.mode): CaptureScheme = schemesForMode(mode).let { schemes ->
@@ -26,7 +27,8 @@ data class CaptureState(
         fun array(values: List<CaptureScheme>) = JSONArray().also { out -> values.forEach { out.put(it.toJson()) } }
         return CaptureJson.apply(source, "native_schema_version" to 1, "scheme_defaults_version" to schemeDefaultsVersion,
             "test_layout_defaults_version" to testLayoutDefaultsVersion,
-            "test_timing_defaults_version" to testTimingDefaultsVersion, "settings" to settings.toJson(),
+            "test_timing_defaults_version" to testTimingDefaultsVersion,
+            "builtin_scheme_defaults_version" to builtInSchemeDefaultsVersion, "settings" to settings.toJson(),
             "participants" to JSONArray().also { out -> people.forEach { out.put(it.toJson()) } },
             "experiment_schemes" to array(experimentSchemes), "test_schemes" to array(testSchemes),
             "selected_schemes" to JSONObject().also { out -> selectedSchemeIds.forEach { (k,v) -> out.put(k,v) } },
@@ -36,6 +38,7 @@ data class CaptureState(
         const val SCHEME_DEFAULTS_VERSION = 1
         const val TEST_LAYOUT_DEFAULTS_VERSION = 1
         const val TEST_TIMING_DEFAULTS_VERSION = 1
+        const val BUILTIN_SCHEME_DEFAULTS_VERSION = 1
         fun fromJson(value: JSONObject): CaptureState {
             fun schemes(mode:String):MutableList<CaptureScheme> {
                 val key = "${mode}_schemes"
@@ -62,13 +65,13 @@ data class CaptureState(
             }
             val savedDefaultsVersion=value.optInt("scheme_defaults_version",0)
             if(savedDefaultsVersion<SCHEME_DEFAULTS_VERSION) {
-                // User-authorized one-time reset of all existing scheme visuals.
-                // Keep image URIs/materials and experiment/rest durations intact.
-                for(scheme in experiment+tests) {
+                // Old releases reset every plan here. Keep custom plans intact
+                // when upgrading directly now that defaults are separate presets.
+                for(scheme in (experiment+tests).filter { CaptureScheme.isLegacyBuiltIn(it.id) }) {
                     scheme.backgroundMode="solid";scheme.backgroundColor="#000000"
                     scheme.targetColor="#FFFFFF";scheme.fixationColor="#FFFFFF"
                 }
-                tests.forEach{scheme->
+                tests.filter { CaptureScheme.isLegacyBuiltIn(it.id) }.forEach{scheme->
                     scheme.testMinutes=5.0
                     if((scheme.probeMin!=0 || scheme.probeMax!=0) && scheme.fixationMaxS.isFinite() && scheme.fixationMaxS>0) {
                         val points=if(scheme.testLayout=="random")scheme.randomPoints else scheme.testLayout.toIntOrNull() ?: 5
@@ -96,16 +99,50 @@ data class CaptureState(
                     }
                 }
             }
+            val savedBuiltInVersion=value.optInt("builtin_scheme_defaults_version",0)
+            val migrateBuiltIns=savedBuiltInVersion<BUILTIN_SCHEME_DEFAULTS_VERSION
+            if(migrateBuiltIns) {
+                for((mode,list) in listOf("experiment" to experiment,"test" to tests)) {
+                    // Clone the previous built-in so calibrated sizes and flow
+                    // parameters survive. UUID user plans and seed variants stay
+                    // byte-equivalent after the normal JSON field normalization.
+                    val previous=list.firstOrNull { CaptureScheme.isLegacyBuiltIn(it.id) }
+                        ?: list.firstOrNull { CaptureScheme.isBuiltIn(mode,it.id) }
+                        ?: CaptureScheme.factory(mode)
+                    val defaults=listOf(false,true).map { dark ->
+                        CaptureScheme.fromJson(previous.toJson(),mode).apply {
+                            id=CaptureScheme.builtInId(mode,dark)
+                            name=if(dark)"默认方案-黑" else "默认方案-白"
+                            backgroundMode="solid";backgroundColor=if(dark)"#000000" else "#FFFFFF"
+                            targetColor=if(dark)"#FFFFFF" else "#000000";fixationColor=targetColor
+                            if(mode=="test") {
+                                testMinutes=5.0;arrowFlashS=.15;testResponseDelayS=1.0
+                                randomSeed=101L;unsignedSeedDecimal="101"
+                                if(testPointExcludeStartS>=minimumTestWindowS())testPointExcludeStartS=0.0
+                                val maximum=maximumTestWindowS()-testPointExcludeStartS
+                                if(probeMin>0 && maximum.isFinite() && maximum>0) {
+                                    val points=when(testLayout){"full_screen"->1;"random"->randomPoints;else->testLayout.toIntOrNull() ?: 1}
+                                    val required=kotlin.math.ceil(testMinutes*60/maximum-1e-10).toInt()
+                                    probeMax=maxOf(probeMax,probeMin,points,required)
+                                }
+                            }
+                        }
+                    }
+                    list.removeAll { CaptureScheme.isLegacyBuiltIn(it.id) || CaptureScheme.isBuiltIn(mode,it.id) }
+                    list.addAll(0,defaults)
+                }
+            }
             val selected=value.optJSONObject("selected_schemes") ?: JSONObject()
             val selections=mutableMapOf<String,String>()
             for((mode,list)in listOf("experiment" to experiment,"test" to tests)) {
                 val id=selected.optString(mode,value.optString("selected_scheme",list.first().id))
-                selections[mode]=list.firstOrNull{it.id==id}?.id ?: list.first().id
+                selections[mode]=if(migrateBuiltIns && (CaptureScheme.isLegacyBuiltIn(id) || CaptureScheme.isBuiltIn(mode,id)))
+                    CaptureScheme.builtInId(mode) else list.firstOrNull{it.id==id}?.id ?: list.first().id
             }
             return CaptureState(CaptureSettings.fromJson(value.optJSONObject("settings") ?: JSONObject()),people,experiment,tests,selections,
                 value.optString("selected_participant_id",""),value.optString("mode","experiment").takeIf{it in listOf("experiment","test")} ?: "experiment", CaptureJson.copy(value),
                 maxOf(savedDefaultsVersion,SCHEME_DEFAULTS_VERSION), maxOf(savedLayoutVersion,TEST_LAYOUT_DEFAULTS_VERSION),
-                maxOf(savedTimingVersion,TEST_TIMING_DEFAULTS_VERSION))
+                maxOf(savedTimingVersion,TEST_TIMING_DEFAULTS_VERSION),maxOf(savedBuiltInVersion,BUILTIN_SCHEME_DEFAULTS_VERSION))
         }
     }
 }
@@ -125,7 +162,8 @@ class CaptureRepository(private val context: Context) {
                 val state=CaptureState.fromJson(original)
                 if(original.optInt("scheme_defaults_version",0)<CaptureState.SCHEME_DEFAULTS_VERSION ||
                     original.optInt("test_layout_defaults_version",0)<CaptureState.TEST_LAYOUT_DEFAULTS_VERSION ||
-                    original.optInt("test_timing_defaults_version",0)<CaptureState.TEST_TIMING_DEFAULTS_VERSION)save(state)
+                    original.optInt("test_timing_defaults_version",0)<CaptureState.TEST_TIMING_DEFAULTS_VERSION ||
+                    original.optInt("builtin_scheme_defaults_version",0)<CaptureState.BUILTIN_SCHEME_DEFAULTS_VERSION)save(state)
                 return state
             }
             catch(error:Exception){loadFailed=true;throw IllegalStateException("已保存配置无法读取，原文件已保留，请勿清空应用数据",error)}

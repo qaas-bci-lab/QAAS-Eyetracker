@@ -122,7 +122,7 @@ data class CaptureSettings(
 }
 
 data class CaptureScheme(
-    var name: String = "默认方案", var firstMinutes: Double = 8.0, var secondEnabled: Boolean = true,
+    var name: String = "默认方案-白", var firstMinutes: Double = 8.0, var secondEnabled: Boolean = true,
     var sameDurations: Boolean = true, var secondMinutes: Double = 8.0, var restMinutes: Double = 15.0,
     var calibrationPoints: Int = 9, var calibrationDwellS: Double = 2.0,
     var calibrationExcludeStartMs: Int = 500, var calibrationExcludeEndMs: Int = 0,
@@ -131,11 +131,11 @@ data class CaptureScheme(
     var fixationMaxS: Double = 15.0, var arrowFlashS: Double = .3,
     var arrowLeadMinS: Double = 3.0, var arrowLeadMaxS: Double = 5.0,
     var nextPointPreviewS: Double = 2.0, var testPointExcludeStartS: Double = 0.0,
-    var randomSeed: Long = (SecureRandom().nextInt(9000) + 1000).toLong(), var backgroundColor: String = "#000000",
+    var randomSeed: Long = (SecureRandom().nextInt(9000) + 1000).toLong(), var backgroundColor: String = "#FFFFFF",
     var backgroundImageUri: String = "", var targetX: Double = .5, var targetY: Double = .5,
-    var id: String = UUID.randomUUID().toString(), var targetShape: String = "cross", var targetColor: String = "#FFFFFF",
+    var id: String = UUID.randomUUID().toString(), var targetShape: String = "cross", var targetColor: String = "#000000",
     var targetStrokePx: Float = 6f, var fixationEnabled: Boolean = true, var fixationShape: String = "cross",
-    var fixationColor: String = "#FFFFFF", var fixationSizePx: Float = 40f, var fixationStrokePx: Float = 5.5f,
+    var fixationColor: String = "#000000", var fixationSizePx: Float = 40f, var fixationStrokePx: Float = 5.5f,
     var backgroundMode: String = "solid", var displayScale: Double = 1.0, var randomPoints: Int = 9,
     var probeMin: Int = 0, var probeMax: Int = 0, var markerStyleVersion: Int = 1,
     var unsignedSeedDecimal: String = "", var testResponseDelayS: Double? = 1.0,
@@ -189,9 +189,23 @@ data class CaptureScheme(
         require(targetShape in listOf("cross", "dot", "countdown") && fixationShape in listOf("cross", "dot", "countdown")) { "标注样式无效" }
     }
     companion object {
-        fun factory(mode: String = "experiment") = if (mode == "test") CaptureScheme(name="默认测试方案", id="default-test", secondEnabled=false, fixationEnabled=false, targetShape="dot", randomSeed=101L, unsignedSeedDecimal="101", arrowFlashS=.15, testResponseDelayS=1.0) else CaptureScheme(id="default")
+        fun builtInId(mode: String = "experiment", dark: Boolean = false) =
+            (if(mode=="test")"default-test" else "default") + if(dark)"-black" else "-white"
+        fun isBuiltIn(mode: String, id: String) = id == builtInId(mode) || id == builtInId(mode,true)
+        fun isLegacyBuiltIn(id: String) = id in listOf("default","default-test")
+        fun factory(mode: String = "experiment", dark: Boolean = false): CaptureScheme {
+            val scheme = if (mode == "test") CaptureScheme(secondEnabled=false, fixationEnabled=false,
+                targetShape="dot", randomSeed=101L, unsignedSeedDecimal="101", arrowFlashS=.15,
+                testResponseDelayS=1.0) else CaptureScheme()
+            return scheme.apply {
+                id=builtInId(mode,dark);name=if(dark)"默认方案-黑" else "默认方案-白"
+                backgroundColor=if(dark)"#000000" else "#FFFFFF"
+                targetColor=if(dark)"#FFFFFF" else "#000000";fixationColor=targetColor
+            }
+        }
+        fun builtIns(mode: String = "experiment") = mutableListOf(factory(mode),factory(mode,true))
         fun fromJson(value: JSONObject, mode: String = "experiment"): CaptureScheme {
-            val result = factory(mode)
+            val result = factory(mode, CaptureJson.string(value,"","id")==builtInId(mode,true))
             fun s(fallback: String, vararg keys: String) = CaptureJson.string(value, fallback, *keys)
             fun n(fallback: Double, vararg keys: String) = CaptureJson.number(value, fallback, *keys)
             fun b(fallback: Boolean, vararg keys: String) = CaptureJson.bool(value, fallback, *keys)
