@@ -1,0 +1,14 @@
+Bundled dependencies and versions:
+PyQt6 6.12.0
+PyQt6-Qt6 6.12.0
+torch 2.15.0
+numpy 2.5.4
+mediapipe 1.2.2
+matplotlib 3.11.2
+opencv-python 5.0.0.93
+pillow 13.0.0
+scipy 1.18.1
+
+FAZE source: https://github.com/NVlabs/few_shot_gaze
+MediaPipe face landmarker model: https://storage.googleapis.com/mediapipe-models/face_landmarker/face_landmarker/float16/1/face_landmarker.task
+Python, Qt and dependency license notices are retained alongside this application.

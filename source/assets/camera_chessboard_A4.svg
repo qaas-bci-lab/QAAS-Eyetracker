@@ -1,0 +1,43 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="297mm" height="210mm" viewBox="0 0 297 210">
+<rect width="297" height="210" fill="white"/>
+<g font-family="Arial,sans-serif" font-size="4" fill="black">
+<text x="15" y="12">CAMERA CALIBRATION / A4 LANDSCAPE / PRINT ACTUAL SIZE 100%</text>
+<text x="15" y="20">Inner corners: 9 x 6; square edge: 20 mm. Mount flat; measure after printing.</text></g>
+<rect x="48.5" y="40" width="20" height="20" fill="black"/>
+<rect x="88.5" y="40" width="20" height="20" fill="black"/>
+<rect x="128.5" y="40" width="20" height="20" fill="black"/>
+<rect x="168.5" y="40" width="20" height="20" fill="black"/>
+<rect x="208.5" y="40" width="20" height="20" fill="black"/>
+<rect x="68.5" y="60" width="20" height="20" fill="black"/>
+<rect x="108.5" y="60" width="20" height="20" fill="black"/>
+<rect x="148.5" y="60" width="20" height="20" fill="black"/>
+<rect x="188.5" y="60" width="20" height="20" fill="black"/>
+<rect x="228.5" y="60" width="20" height="20" fill="black"/>
+<rect x="48.5" y="80" width="20" height="20" fill="black"/>
+<rect x="88.5" y="80" width="20" height="20" fill="black"/>
+<rect x="128.5" y="80" width="20" height="20" fill="black"/>
+<rect x="168.5" y="80" width="20" height="20" fill="black"/>
+<rect x="208.5" y="80" width="20" height="20" fill="black"/>
+<rect x="68.5" y="100" width="20" height="20" fill="black"/>
+<rect x="108.5" y="100" width="20" height="20" fill="black"/>
+<rect x="148.5" y="100" width="20" height="20" fill="black"/>
+<rect x="188.5" y="100" width="20" height="20" fill="black"/>
+<rect x="228.5" y="100" width="20" height="20" fill="black"/>
+<rect x="48.5" y="120" width="20" height="20" fill="black"/>
+<rect x="88.5" y="120" width="20" height="20" fill="black"/>
+<rect x="128.5" y="120" width="20" height="20" fill="black"/>
+<rect x="168.5" y="120" width="20" height="20" fill="black"/>
+<rect x="208.5" y="120" width="20" height="20" fill="black"/>
+<rect x="68.5" y="140" width="20" height="20" fill="black"/>
+<rect x="108.5" y="140" width="20" height="20" fill="black"/>
+<rect x="148.5" y="140" width="20" height="20" fill="black"/>
+<rect x="188.5" y="140" width="20" height="20" fill="black"/>
+<rect x="228.5" y="140" width="20" height="20" fill="black"/>
+<rect x="48.5" y="160" width="20" height="20" fill="black"/>
+<rect x="88.5" y="160" width="20" height="20" fill="black"/>
+<rect x="128.5" y="160" width="20" height="20" fill="black"/>
+<rect x="168.5" y="160" width="20" height="20" fill="black"/>
+<rect x="208.5" y="160" width="20" height="20" fill="black"/>
+<path d="M15 193h100 M15 190v6 M115 190v6" stroke="black" stroke-width="0.4"/>
+<text x="125" y="194" font-family="Arial,sans-serif" font-size="4">This line must measure 100 mm. Disable fit-to-page.</text>
+</svg>

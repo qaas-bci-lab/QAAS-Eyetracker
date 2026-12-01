@@ -1,0 +1,6 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Fill the adaptive layer with the unchanged official logo. Its white eye
+     remains inside the central safe zone; the blue tile may extend under masks. -->
+<bitmap xmlns:android="http://schemas.android.com/apk/res/android"
+    android:src="@drawable/qaas_logo" android:gravity="fill"
+    android:filter="true" android:antialias="true" />

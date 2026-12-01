@@ -1,0 +1,63 @@
+[
+  {
+    "id": "affnet_mixed",
+    "status": "completed",
+    "model_family": "AFF-Net",
+    "calibration": "application-level affine, not MAML",
+    "files": {
+      "backbone": {
+        "path": "models/affnet_mixed/backbone.pt",
+        "sha256": "0a909a1ce6d37a24509f273a8e3cfd062b98237d53fcbb125b5554cf445258f4",
+        "source_sha256": "0a909a1ce6d37a24509f273a8e3cfd062b98237d53fcbb125b5554cf445258f4"
+      },
+      "torchscript": {
+        "path": "models/affnet_mixed/model_cpu.ts",
+        "sha256": "7b81c75dd11b9c6716f644e847687281636b9b8995dfbf324bf2c48613ca4946",
+        "source_sha256": "7b81c75dd11b9c6716f644e847687281636b9b8995dfbf324bf2c48613ca4946"
+      }
+    }
+  },
+  {
+    "id": "gc_full",
+    "status": "completed",
+    "model_family": "FAZE",
+    "display_name": "FAZE GazeCapture full retrain",
+    "files": {
+      "backbone": {
+        "path": "models/gc_full/backbone.pt",
+        "sha256": "76eba579101e2e2667f9c5ac8f265a89a8ff05acc489f83dd88d66bdd0ad57c3",
+        "source_sha256": "76eba579101e2e2667f9c5ac8f265a89a8ff05acc489f83dd88d66bdd0ad57c3"
+      }
+    },
+    "upstream_training_provenance": {
+      "path": "models/gc_full/backbone.pt",
+      "sha256": "76eba579101e2e2667f9c5ac8f265a89a8ff05acc489f83dd88d66bdd0ad57c3",
+      "source_sha256": "6f5ae4e37c6f9c83b89d1331829762abf22ab82a25a8f4adaf817790ea456efc"
+    }
+  },
+  {
+    "id": "foundation_gaze_dinov2",
+    "status": "completed",
+    "display_name": "FoundationGaze DINOv2",
+    "model_family": "FoundationGaze",
+    "protocol": "foundation-gaze-v1",
+    "architecture": "independent-dinov2-binocular-v1",
+    "calibration": "nine-target median-prototype kernel ridge (0.15); five-target application affine fallback; not MAML",
+    "files": {
+      "backbone": {
+        "path": "models/foundation_gaze_dinov2/backbone.pt",
+        "sha256": "dee1e470c78fb6ad862680ae27647780730790cdf48ae8cf8df8b9aaacbc9f5b",
+        "source_sha256": "dee1e470c78fb6ad862680ae27647780730790cdf48ae8cf8df8b9aaacbc9f5b"
+      }
+    },
+    "source_files_sha256": {
+      "network.py": "5e7028a5ba33d55b43b3a5a93213bd6e187f844ae5c28f75b0308f8899115951",
+      "calibration.py": "532162c8e8df4782c11ca33cf56eebf54f9657d776151d13b8190585bfa7115f",
+      "data.py": "8ce5d8db17f5c172253b863ef71f7f30cbdefd197c846274497b91f34f8a5383",
+      "evaluate_foundation.py": "f2e3ebd46e7865b662707ac2e9bf40c4982ccc0b2cf280539c56057b4990a05d",
+      "train.py": "85d64da7a624a52e9ce5c4892781c35e8fbe0ecf9ac288e0e04ecc1bbd8af744"
+    },
+    "selection_ridge": 0.15,
+    "selection_complete_sha256": "a42db8f6a0a167345248011512ce3d48338aacc59ce759cbe00b6ae454544f06"
+  }
+]
