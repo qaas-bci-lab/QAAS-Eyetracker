@@ -78,9 +78,9 @@ class SchemeEditor(
         }, LinearLayout.LayoutParams(dp(48), dp(48)))
         root.addView(header)
         formRoot = NativeStyle.column(activity)
-        scroll = ScrollView(activity).apply {
-            contentDescription = "scheme.form"; isFillViewport = false
-            clipToPadding = false; setPadding(0, dp(4), 0, dp(8)); addView(formRoot)
+        scroll = NativeStyle.scroll(activity, formRoot).apply {
+            contentDescription = "scheme.form"
+            setPaddingRelative(0, dp(4), dp(12), dp(8))
         }
         root.addView(scroll, LinearLayout.LayoutParams(-1, 0, 1f))
 

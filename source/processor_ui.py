@@ -10,7 +10,7 @@ from PyQt6.QtGui import QDesktopServices
 from PyQt6.QtWidgets import (
     QBoxLayout, QCheckBox, QComboBox, QDialog, QFileDialog, QFormLayout, QHBoxLayout, QHeaderView, QLineEdit,
     QLabel, QMainWindow, QMessageBox, QProgressBar, QScrollArea, QSizePolicy, QTableWidget, QTableWidgetItem,
-    QSpinBox, QDoubleSpinBox, QSlider, QTabWidget, QVBoxLayout, QWidget, QPushButton, QStackedWidget,
+    QSpinBox, QDoubleSpinBox, QSlider, QTabWidget, QVBoxLayout, QWidget, QPushButton, QStackedWidget, QGridLayout,
 )
 
 from app_paths import DATA_ROOT
@@ -21,12 +21,13 @@ from processing_control import ProcessingControl
 from record_layout import participant_identity
 from processor_art import ProcessorLogo, processor_icon
 from processor_service import export_mapping, process_batch, scan_sessions, segment_label
-from processor_theme import choose_source_directory, choose_source_zip, install_processor_theme
+from processor_theme import choose_source_directory, choose_source_zip, install_processor_theme, apply_processor_font_size
 from test_data_processing_ui import TestDataProcessingPage
 from ui_components import button, configure_system_font, label, MODEL_NAMES
 from ui_symbols import application_icon, edition_brand_pixmap
 from video_processing_ui import VideoProcessingPage
 from window_chrome import install_chrome
+from processor_workspace_ui import page_header, section_header, field_box, divider, WorkspaceEye, WorkspaceNavButton, AboutHero
 
 _HARDWARE_TASKS = set()
 _CATALOG_TASKS = set()
@@ -41,6 +42,7 @@ class CatalogSyncTask(QThread):
 
     def run(self):
         try:
+            self.catalog.purge_expired()
             self.catalog.sync_uploads(self.uploads)
         except Exception as error:
             self.failed.emit(str(error))
@@ -160,7 +162,9 @@ class ScanTask(QThread):
         try:
             from experiment_analysis_catalog import discover_analysis_records
 
-            records = scan_sessions(self.folder, on_progress=self.progress.emit)
+            from processor_sources import scan_sources
+
+            records = scan_sources(self.folder, scan_sessions, on_progress=self.progress.emit)
             models = defaultdict(dict)
             for result in discover_analysis_records(records):
                 model = result['model_id']
@@ -277,12 +281,16 @@ class ProcessorWindow(QMainWindow):
         self._preflight_pending = False
         self._preflight_cancelled = False
         self.directory = None
+        self.source_paths = []
+        self._source_input_dirty = False
         self._active_folders = []
         self._finished_folders = set()
         self.preferences_root = Path(preferences_root) if preferences_root is not None else DATA_ROOT
         self.data_catalog = ProcessorDataCatalog(self.preferences_root / "data_catalog.json")
         from processing_hardware import load_preferences
         preferences = load_preferences(self.preferences_root)
+        self.video_processing_enabled = preferences['video_processing_enabled']
+        self.ui_font_size = preferences.get('ui_font_size',13)
         self.hardware = None
         self.hardware_task = None
         self._closing = False
@@ -291,8 +299,8 @@ class ProcessorWindow(QMainWindow):
         host.setObjectName('ProcessorWorkspace')
         self.setCentralWidget(host)
         self.processor_columns = columns = QHBoxLayout(host)
-        columns.setContentsMargins(0, 0, 16, 16)
-        columns.setSpacing(20)
+        columns.setContentsMargins(0, 0, 0, 0)
+        columns.setSpacing(0)
         self.sidebar = self.build_sidebar()
         columns.addWidget(self.sidebar)
 
@@ -315,8 +323,8 @@ class ProcessorWindow(QMainWindow):
         main.setObjectName('ProcessorMain')
         main_scroll.setWidget(main)
         layout = QVBoxLayout(main)
-        layout.setContentsMargins(10, 22, 10, 8)
-        layout.setSpacing(20)
+        layout.setContentsMargins(24, 24, 24, 24)
+        layout.setSpacing(18)
         center_layout.addWidget(main_scroll, 1)
         self.page_stack.addWidget(center)
         layout.addWidget(self.build_heading())
@@ -340,6 +348,7 @@ class ProcessorWindow(QMainWindow):
         self.directory_input.setPlaceholderText('选择原始数据文件夹或 ZIP…')
         self.directory_input.setAccessibleName('原始数据文件夹或 ZIP')
         self.directory_input.returnPressed.connect(self.scan_entered)
+        self.directory_input.textEdited.connect(self._source_edited)
         directory_row.addWidget(self.directory_input, 1)
         self.choose_button = self.action('folder', '更换文件夹', self.choose_directory)
         self.zip_button = self.action('folder', '导入 ZIP', self.choose_zip)
@@ -539,12 +548,27 @@ class ProcessorWindow(QMainWindow):
         self.test_page.source_selected.connect(self.remember_data_source)
         self.data_page = DataLibraryPage(self.data_catalog, self.open_library_entry)
         self.page_stack.addWidget(self.data_page)
+        from processing_profile_ui import ProcessingProfilePage
+        self.settings_page = ProcessingProfilePage(self.processing_profiles, self.profile_choice.currentData(),
+            recycle_available=True, video_processing_enabled=self.video_processing_enabled, ui_font_size=self.ui_font_size)
+        self.page_stack.addWidget(self.settings_page)
+        self._settings_profiles_key = self.settings_profiles_key()
+        self.settings_page.profiles_saved.connect(self.save_settings_profiles)
+        self.settings_page.video_processing_toggled.connect(self.update_video_feature)
+        self.settings_page.ui_font_size_changed.connect(self.set_ui_font_size)
+        self.settings_page.recycle_requested.connect(self.open_recycle_bin)
+        self.settings_page.model_settings.models_changed.connect(self.refresh_processing_models)
+        self.about_page = self.build_about_page()
+        self.page_stack.addWidget(self.about_page)
+        self.data_page.busy_changed.connect(self.other_page_busy_changed)
         self.video_page.busy_changed.connect(self.other_page_busy_changed)
         self.test_page.busy_changed.connect(self.other_page_busy_changed)
         self.stats_panel = self.build_statistics()
-        columns.addWidget(self.stats_panel)
+        self._apply_reference_layout(layout, panel, panel_layout, center_layout)
         install_chrome(self)
         install_processor_theme(self)
+        self._workspace_chrome(pages)
+        apply_processor_font_size(self,self.ui_font_size)
         area = self.screen().availableGeometry()
         self.resize(min(1480, area.width() - 40), min(960, area.height() - 40))
         self.update_columns()
@@ -555,6 +579,121 @@ class ProcessorWindow(QMainWindow):
         self.update_device_controls()
         self.update_actions()
         QTimer.singleShot(0, self.refresh_hardware)
+
+    def _apply_reference_layout(self, layout, old_panel, old_panel_layout, center_layout):
+        """Reparent live controls into the desktop cards; retain their handlers."""
+        layout.removeWidget(old_panel);old_panel.hide()
+        self._legacy_experiment_panel=old_panel
+        self.selection_path.setParent(self.main_scroll.widget());self.selection_path.hide()
+        layout.removeWidget(self.workflow);self.workflow.hide()
+        body=QWidget();self._experiment_body_layout=body_row=QHBoxLayout(body)
+        body_row.setContentsMargins(0,0,0,0);body_row.setSpacing(14)
+        left=QWidget();left_box=QVBoxLayout(left);left_box.setContentsMargins(0,0,0,0);left_box.setSpacing(14)
+        body_row.addWidget(left,1);body_row.addWidget(self.stats_panel,0,Qt.AlignmentFlag.AlignTop)
+        layout.addWidget(body);layout.addStretch()
+
+        config=QWidget();config.setObjectName('ProcessorCard');config.setAttribute(Qt.WidgetAttribute.WA_StyledBackground)
+        box=QVBoxLayout(config);box.setContentsMargins(20,18,20,16);box.setSpacing(8)
+        head=section_header('处理配置','sliders','自动保存')
+        from processing_profile_ui import ToggleSwitch
+        self.gpu_acceleration=ToggleSwitch();self.gpu_acceleration.setAccessibleName('GPU 加速')
+        head.layout().addWidget(label('GPU 加速'));head.layout().addWidget(self.gpu_acceleration)
+        self.gpu_acceleration.toggled.connect(self.toggle_gpu_acceleration)
+        box.addWidget(head)
+        grid=QGridLayout();grid.setHorizontalSpacing(12);grid.setVerticalSpacing(8)
+        self.experiment_model_choice.setMaximumWidth(16777215)
+        for row,col,title,control in ((0,0,'处理设备',self.device_choice),(0,1,'CPU 并行',self.cpu_jobs),
+            (0,2,'线程预算',self.cpu_threads),(1,0,'处理模型',self.experiment_model_choice),
+            (1,1,'处理方案',self.profile_choice),(1,2,'输出采样率',self.output_hz)):
+            grid.addWidget(field_box(title,control),row,col)
+        grid.setColumnStretch(0,2);grid.setColumnStretch(1,1);grid.setColumnStretch(2,1)
+        self.cpu_jobs.setSuffix(' 核');self.cpu_threads.setSuffix(' 线程')
+        box.addLayout(grid);box.addWidget(divider())
+        period=QHBoxLayout();period.setSpacing(12)
+        period.addWidget(self.mark('clock',17));period.addWidget(label('处理时段','ProcessorStatLabel'));period.addWidget(self.all_time)
+        for editor in (self.analysis_start,self.analysis_end):editor.setMaximumWidth(160);period.addWidget(editor)
+        period.addStretch();period.addWidget(label('时长','Muted'));period.addWidget(self.analysis_duration)
+        self.analysis_duration.setMaximumWidth(94)
+        self.analysis_slider.setFixedHeight(24)
+        box.addLayout(period);box.addWidget(self.analysis_slider);left_box.addWidget(config)
+
+        data=QWidget();data.setObjectName('ProcessorCard');data.setAttribute(Qt.WidgetAttribute.WA_StyledBackground)
+        data_box=QVBoxLayout(data);data_box.setContentsMargins(20,14,20,10);data_box.setSpacing(10)
+        data_box.addWidget(section_header('数据来源','archive','本地工作区'))
+        self.directory_card.setObjectName('WorkspaceSourceRow');self.directory_card.layout().setContentsMargins(0,0,0,0)
+        self.directory_input.setPlaceholderText('选择实验数据文件夹或 ZIP')
+        self.library_button.setText('从数据中选择');self.library_button.setIcon(processor_icon('database'))
+        self.scan_button.setIcon(processor_icon('scan'));self.scan_button.setProperty('quiet',True)
+        data_box.addWidget(self.directory_card);self.directory_card.show()
+        self.tabs.blockSignals(True)
+        self.tabs.removeTab(0)
+        experiment_tab=QWidget();tab_box=QVBoxLayout(experiment_tab);tab_box.setContentsMargins(0,0,0,0);tab_box.setSpacing(0)
+        tab_box.addWidget(self.record_filters);tab_box.addWidget(self.record_table)
+        self.record_table.show()
+        self.tabs.insertTab(0,experiment_tab,processor_icon('archive'),'实验记录');self.tabs.setCurrentIndex(0)
+        self.tabs.blockSignals(False)
+        self.data_stack.setFixedHeight(220)
+        data_box.addWidget(self.data_stack,1)
+        old_panel_layout.removeItem(self.action_row)
+        self.action_row.insertWidget(0,self.count_label)
+        self.count_label.setObjectName('Muted')
+        self.start_button.setMinimumSize(128,40);self.select_all.setText('全选记录')
+        data_box.addLayout(self.action_row)
+        left_box.addWidget(data)
+        self.record_table.verticalHeader().setDefaultSectionSize(42)
+        self.mapping_table.verticalHeader().setDefaultSectionSize(42)
+        self.record_table.setColumnWidth(0,30)
+
+        result=QWidget();result.setObjectName('ProcessorCard');result.setAttribute(Qt.WidgetAttribute.WA_StyledBackground)
+        result_box=QVBoxLayout(result);result_box.setContentsMargins(20,10,20,10);result_box.setSpacing(6)
+        result_header=QHBoxLayout();result_header.addWidget(self.mark('check',18))
+        result_header.addWidget(label('处理结果','ProcessorHeading'));result_header.addWidget(self.progress_title,1);result_header.addWidget(self.progress_percent)
+        result_box.addLayout(result_header);result_box.addWidget(self.progress)
+        center_layout.removeWidget(self.result_actions);result_box.addWidget(self.result_actions)
+        self.result_layout.setContentsMargins(0,0,0,0)
+        self.open_data_button.setText('打开 TXT');self.open_person_button.setText('打开 JSON')
+        left_box.addWidget(result);left_box.addStretch()
+        self._reference_ready=True
+
+    def _workspace_chrome(self, pages):
+        bar=self._app_titlebar
+        bar.parentWidget().layout().removeWidget(bar);pages.insertWidget(0,bar)
+        bar.setFixedHeight(68);bar.setStyleSheet('TitleBar { background:white; border-bottom:1px solid #DDE7F5; }')
+        row=bar.layout();row.setContentsMargins(24,0,10,0);row.setSpacing(14)
+        for item in bar.findChildren(QLabel,options=Qt.FindChildOption.FindDirectChildrenOnly):item.hide()
+        self.breadcrumb=label('眼动数据工作台  ›','WorkspaceBreadcrumb')
+        self.current_page_label=label('实验处理','WorkspaceCurrentPage')
+        row.insertWidget(0,self.breadcrumb);row.insertWidget(1,self.current_page_label)
+        self.connection_badge=label('等待采集端','WorkspaceConnectionBadge')
+        self.connection_badge.setFixedHeight(34)
+        self.help_button=self.action('help','',self.show_about);self.help_button.setFixedSize(42,42);self.help_button.setAccessibleName('帮助与关于')
+        row.insertWidget(row.count()-3,self.connection_badge);row.insertWidget(row.count()-3,self.help_button)
+        self.statusBar().hide()
+        self.workspace_footer=QWidget();self.workspace_footer.setObjectName('WorkspaceFooter')
+        footer=QHBoxLayout(self.workspace_footer);footer.setContentsMargins(24,6,24,6);footer.setSpacing(12)
+        self.footer_status=label('本地工作区已就绪','WorkspaceFieldLabel')
+        footer.addWidget(self.footer_status,1)
+        self.footer_allow=self.action('link','允许局域网接收',self.allow_lan_transfer,quiet=True)
+        self.footer_allow.setMaximumHeight(30);self.footer_allow.setStyleSheet('min-height:26px; max-height:26px;')
+        footer.addWidget(self.footer_allow)
+        pages.addWidget(self.workspace_footer)
+        self.statusBar().messageChanged.connect(lambda message:self.footer_status.setText(message or getattr(self,'_transfer_message','本地工作区已就绪')))
+
+    def toggle_gpu_acceleration(self, enabled):
+        target='cuda' if enabled else 'cpu'
+        if enabled and not (self.hardware or {}).get('cuda_available'):
+            self.gpu_acceleration.set_checked_immediately(False);return
+        index=self.device_choice.findData(target)
+        if index>=0:self.device_choice.setCurrentIndex(index)
+
+    def update_connection_badges(self, message):
+        self._transfer_message=message
+        self.footer_status.setText(message)
+        connected='USB已连接' in message
+        title='采集端已连接' if connected else '正在接收数据' if '正在接收' in message else '接收服务已就绪' if '接收已开启' in message else '等待采集端'
+        self.connection_badge.setText(('●  ' if connected else '○  ')+title)
+        self.sidebar_connection.setText(title)
+        self.sidebar_connection_dot.setStyleSheet('color:'+('#24BD8B' if connected else '#7089A8')+';')
 
     def start_transfer_service(self, *, data_root=None, adb_path=None):
         """Start only for the interactive app; self-checks and batch CLI stay offline."""
@@ -654,8 +793,9 @@ class ProcessorWindow(QMainWindow):
                 self.transfer_status.setText(event['message'])
                 self.transfer_status.setToolTip('接收目录：' + str(self._transfer.root)
                     + '\n局域网请使用同一网络，并点击“允许局域网接收”授权；USB无需防火墙授权。')
+        self.update_connection_badges(self.transfer_status.text())
         if (self._transfer_pending and not self.busy and not self.video_page.busy
-                and not self.test_page.busy):
+                and not self.test_page.busy and not self.data_page.busy):
             path, mode = self._transfer_pending.pop(0)
             if mode == 'test':
                 self.show_page(2)
@@ -697,42 +837,44 @@ class ProcessorWindow(QMainWindow):
         row.addLayout(field, stretch)
 
     def build_sidebar(self):
-        sidebar = QWidget()
-        sidebar.setObjectName('ProcessorSidebar')
-        sidebar.setFixedWidth(185)
-        layout = QVBoxLayout(sidebar)
-        layout.setContentsMargins(14, 24, 14, 16)
-        layout.setSpacing(18)
-        artwork = edition_brand_pixmap('logo_p2.png', 66, 48)
-        if artwork.isNull():
-            logo = ProcessorLogo()
-        else:
-            logo = label('', 'ProcessorSidebarLogo')
-            logo.setAlignment(Qt.AlignmentFlag.AlignCenter)
-            logo.setPixmap(artwork)
-        logo.setFixedHeight(48)
-        layout.addWidget(logo)
-        brand = label('QAAS-Eyetracker', 'ProcessorNavBrand')
-        brand.setAlignment(Qt.AlignmentFlag.AlignCenter)
+        sidebar=QWidget();sidebar.setObjectName('ProcessorSidebar');sidebar.setFixedWidth(223)
+        sidebar.setAttribute(Qt.WidgetAttribute.WA_StyledBackground)
+        layout=QVBoxLayout(sidebar);layout.setContentsMargins(0,0,0,18);layout.setSpacing(0)
+        brand=QWidget();brand.setObjectName('WorkspaceBrand');brand.setFixedHeight(88)
+        brand.setAttribute(Qt.WidgetAttribute.WA_StyledBackground)
+        row=QHBoxLayout(brand);row.setContentsMargins(20,18,14,18);row.setSpacing(13)
+        eye=WorkspaceEye();eye.setFixedSize(40,40);row.addWidget(eye)
+        words=QVBoxLayout();words.setSpacing(4)
+        words.addWidget(label('QAAS-Eyetracker','WorkspaceBrandTitle'))
+        words.addWidget(label('眼动数据工作台','WorkspaceBrandSubtitle'));row.addLayout(words,1)
         layout.addWidget(brand)
-        layout.addSpacing(25)
-        self.experiment_button = self.action('flask', '实验处理', lambda: self.show_page(0))
-        self.video_button = self.action('play', '视频处理', lambda: self.show_page(1))
-        self.test_button = self.action('target', '测试数据处理', lambda: self.show_page(2))
-        self.data_button = self.action('folder', '数据', lambda: self.show_page(3))
-        for action in (self.experiment_button, self.video_button, self.test_button, self.data_button):
-            action.setObjectName('ProcessorNav')
-            action.setCheckable(True)
-        self.settings_button = self.action('settings', '设置', self.show_settings)
-        self.settings_button.setObjectName('ProcessorNav')
-        self.settings_button.setIcon(processor_icon('settings', color='#FFFFFF'))
-        self.about_button = self.action('info', '关于', self.show_about)
-        self.about_button.setObjectName('ProcessorNav')
-        self.about_button.setIcon(processor_icon('info', color='#FFFFFF'))
-        for action in (self.experiment_button, self.video_button, self.test_button, self.data_button,
-                       self.settings_button, self.about_button):
-            layout.addWidget(action)
-        layout.addStretch()
+        nav=QVBoxLayout();nav.setContentsMargins(12,24,12,0);nav.setSpacing(4)
+        work=label('工作区','WorkspaceNavGroup');work.setContentsMargins(12,0,0,8);nav.addWidget(work)
+        def action(symbol,title,callback):
+            value=WorkspaceNavButton(title);value.clicked.connect(callback);value.setCheckable(True)
+            value.setObjectName('ProcessorNav');value.setIcon(processor_icon(symbol,color='#A7C2DE',size=18));value.setIconSize(QSize(18,18))
+            return value
+        self.experiment_button=action('edit','实验处理',lambda:self.show_page(0))
+        self.video_button=action('video','视频处理',lambda:self.show_page(1))
+        self.test_button=action('edit','测试数据处理',lambda:self.show_page(2))
+        self.data_button=action('database','数据管理',lambda:self.show_page(3))
+        for control in (self.experiment_button,self.video_button,self.test_button,self.data_button):nav.addWidget(control)
+        nav.addSpacing(18)
+        system=label('系统','WorkspaceNavGroup');system.setContentsMargins(12,0,0,8);nav.addWidget(system)
+        self.settings_button=action('sliders','设置',self.show_settings)
+        self.about_button=action('info','关于',self.show_about)
+        nav.addWidget(self.settings_button);nav.addWidget(self.about_button)
+        layout.addLayout(nav);layout.addStretch()
+        bottom=QWidget();bottom.setContentsMargins(0,0,0,0)
+        foot=QVBoxLayout(bottom);foot.setContentsMargins(14,0,14,0);foot.setSpacing(14)
+        connection=QWidget();connection.setObjectName('WorkspaceConnection');connection.setAttribute(Qt.WidgetAttribute.WA_StyledBackground)
+        connection_row=QHBoxLayout(connection);connection_row.setContentsMargins(12,14,12,14);connection_row.setSpacing(8)
+        mark=QLabel();mark.setPixmap(processor_icon('activity',color='#89D7FF',size=18).pixmap(18,18));connection_row.addWidget(mark)
+        self.sidebar_connection=label('等待采集端','WorkspaceConnectionText');connection_row.addWidget(self.sidebar_connection,1)
+        self.sidebar_connection_dot=label('●');self.sidebar_connection_dot.setStyleSheet('color:#7089A8;');connection_row.addWidget(self.sidebar_connection_dot)
+        foot.addWidget(connection)
+        version=label('Eye Tracking Workspace v2.4.0','WorkspaceSidebarFooter');version.setAlignment(Qt.AlignmentFlag.AlignCenter);foot.addWidget(version)
+        layout.addWidget(bottom)
         return sidebar
 
     def build_compact_navigation(self):
@@ -750,16 +892,27 @@ class ProcessorWindow(QMainWindow):
         row.addStretch()
         self.compact_settings = self.action('settings', '设置', self.show_settings, quiet=True)
         self.compact_about = self.action('info', '关于', self.show_about, quiet=True)
+        for action in (self.compact_settings, self.compact_about):
+            action.setObjectName('ProcessorCompactNav')
+            action.setCheckable(True)
         row.addWidget(self.compact_settings)
         row.addWidget(self.compact_about)
         return self.compact_navigation
 
     def show_page(self, index):
-        if self.busy or self.video_page.busy or self.test_page.busy:
+        if index == 1 and not self.video_processing_enabled:
+            return
+        if self.busy or self.video_page.busy or self.test_page.busy or self.data_page.busy:
             self.update_columns()
             return
         if index == 3:
             self.data_page.refresh()
+        elif index == 4:
+            key = self.settings_profiles_key()
+            if key != self._settings_profiles_key:
+                self.settings_page.reload(self.processing_profiles, self.profile_choice.currentData(),
+                                          self.video_processing_enabled)
+                self._settings_profiles_key = key
         self.page_stack.setCurrentIndex(index)
         self.update_columns()
 
@@ -774,22 +927,25 @@ class ProcessorWindow(QMainWindow):
 
     def update_navigation(self, experiment_busy):
         active_index = self.page_stack.currentIndex()
-        busy = experiment_busy or self.video_page.busy or self.test_page.busy
+        busy = experiment_busy or self.video_page.busy or self.test_page.busy or self.data_page.busy
         navigation = (
-            (self.experiment_button, self.compact_experiment, 'flask'),
-            (self.video_button, self.compact_video, 'play'),
-            (self.test_button, self.compact_test, 'target'),
-            (self.data_button, self.compact_data, 'folder'),
+            (self.experiment_button, self.compact_experiment, 'edit'),
+            (self.video_button, self.compact_video, 'video'),
+            (self.test_button, self.compact_test, 'edit'),
+            (self.data_button, self.compact_data, 'database'),
+            (self.settings_button, self.compact_settings, 'sliders'),
+            (self.about_button, self.compact_about, 'info'),
         )
         for index, (action, compact, symbol) in enumerate(navigation):
+            visible = index != 1 or self.video_processing_enabled
+            action.setVisible(visible)
+            compact.setVisible(visible)
             active = index == active_index
             action.setChecked(active)
-            action.setIcon(processor_icon(symbol, color='#245BFF' if active else '#FFFFFF'))
+            action.setIcon(processor_icon(symbol, color='#A7E2FF' if active else '#ACC3DD'))
             compact.setChecked(active)
             action.setEnabled(active or not busy)
             compact.setEnabled(active or not busy)
-        for control in (self.settings_button, self.compact_settings):
-            control.setEnabled(not busy)
 
     def build_workflow(self):
         steps = QWidget()
@@ -826,41 +982,37 @@ class ProcessorWindow(QMainWindow):
         return steps
 
     def build_heading(self):
-        hero = QWidget()
-        hero.setObjectName('ProcessorHero')
-        row = QHBoxLayout(hero)
-        row.setContentsMargins(12, 7, 10, 8)
-        row.setSpacing(10)
-        title = QVBoxLayout()
-        title.setSpacing(3)
-        title.addWidget(label('实验数据处理', 'ProcessorTitle'))
-        self.subtitle = label('导入眼动实验记录，批量生成注视坐标和回放。', 'ProcessorSubtitle')
-        title.addWidget(self.subtitle)
-        row.addLayout(title, 1)
-        self.count_label = label('0 条记录', 'ProcessorBadge')
-        row.addWidget(self.count_label, 0, Qt.AlignmentFlag.AlignVCenter)
+        hero=page_header('实验数据处理','配置处理参数，管理实验记录与分析结果')
+        hero.title.setStyleSheet('font-size:26px;')
+        self.subtitle=hero.subtitle;self.experiment_heading=hero
+        self.count_label=label('0 条记录','Muted')
         return hero
 
     def build_statistics(self):
-        panel = QWidget()
-        panel.setObjectName('ProcessorStats')
-        panel.setFixedWidth(232)
-        layout = QVBoxLayout(panel)
-        layout.setContentsMargins(12, 15, 12, 13)
-        layout.setSpacing(9)
-        layout.addLayout(self.icon_heading('chart', '处理统计', 22))
-        layout.addSpacing(5)
-        self.pending_value = self.add_metric(layout, 'folder', '待处理记录', '0', '条')
-        self.completed_value = self.add_metric(layout, 'check', '已完成', '0', '条')
-        self.processing_value = self.add_metric(layout, 'clock', '处理中', '0', '条')
-        layout.addSpacing(16)
-        self.gpu_detail = label('', 'ProcessorStatDetail')
+        panel=QWidget();panel.setObjectName('ProcessorStats');panel.setFixedWidth(280)
+        layout=QVBoxLayout(panel);layout.setContentsMargins(0,0,0,0);layout.setSpacing(14)
+        def card(title,symbol):
+            item=QWidget();item.setObjectName('ProcessorSidebarCard');item.setAttribute(Qt.WidgetAttribute.WA_StyledBackground)
+            content=QVBoxLayout(item);content.setContentsMargins(18,16,18,18);content.setSpacing(7)
+            content.addWidget(section_header(title,symbol));layout.addWidget(item)
+            return content
+        stats=card('处理统计','chart')
+        self.pending_value=self.add_metric(stats,'file','待处理','0','条');stats.addWidget(divider())
+        self.processing_value=self.add_metric(stats,'clock','处理中','0','条');stats.addWidget(divider())
+        self.completed_value=self.add_metric(stats,'check','已完成','0','条')
+        resource=card('计算资源','gpu')
+        self.gpu_detail=label('正在检测处理设备','ProcessorStatDetail',wrap=True)
         self.gpu_detail.setTextFormat(Qt.TextFormat.PlainText)
-        self.gpu_detail.setWordWrap(True)
-        self.gpu_value = self.add_metric(layout, 'gpu', 'GPU 状态', '检测中', detail=self.gpu_detail)
-        self.gpu_value.setObjectName('ProcessorGpuState')
-        self.thread_value = self.add_metric(layout, 'layers', '线程预算', str(self.cpu_threads.value()))
-        layout.addStretch(1)
+        self.gpu_value=self.add_metric(resource,'gpu','GPU 状态','检测中')
+        self.gpu_value.setObjectName('ProcessorGpuState');resource.addWidget(self.gpu_detail);resource.addWidget(divider())
+        self.jobs_value=self.add_metric(resource,'cpu','CPU 并行',str(self.cpu_jobs.value()),'核')
+        self.thread_value=self.add_metric(resource,'activity','线程预算',str(self.cpu_threads.value()),'线程')
+        output=card('本次输出','archive')
+        self.output_records=self.add_metric(output,'file','实验记录','0','条');output.addWidget(divider())
+        self.output_people=self.add_metric(output,'users','可导出人员','0','人');output.addWidget(divider())
+        self.output_issues=self.add_metric(output,'scan','需检查','0','条')
+        self.output_summary=label('等待处理记录','WorkspaceFieldLabel',wrap=True);output.addWidget(self.output_summary)
+        layout.addStretch()
         return panel
 
     @classmethod
@@ -894,7 +1046,15 @@ class ProcessorWindow(QMainWindow):
         self.stats_panel.setVisible(show_stats)
         self.update_result_layout()
         self.subtitle.setVisible(not compact_height)
-        self.workflow.setVisible(not compact_height)
+        self.workflow.hide()
+        if hasattr(self, "current_page_label"):
+            self.workspace_footer.setVisible(self.page_stack.currentIndex() in (4,5))
+            self._app_titlebar.setFixedHeight(60 if self.width()<1700 else 68)
+            for header in self.findChildren(QWidget,"WorkspacePageHeader"):
+                header.setMinimumHeight(52 if self.width()<1700 else 68)
+            self.current_page_label.setText(("实验处理","视频处理","测试数据处理","数据管理","设置","关于")[self.page_stack.currentIndex()])
+        if hasattr(self, '_about_layout'):
+            self._about_layout.setDirection(QBoxLayout.Direction.TopToBottom if self.width()<1100 else QBoxLayout.Direction.LeftToRight)
         self.update_navigation(self.busy)
 
     def update_result_layout(self):
@@ -1065,40 +1225,72 @@ class ProcessorWindow(QMainWindow):
             field.setEnabled(enabled)
 
     def show_settings(self):
-        if self.busy or self.video_page.busy or self.test_page.busy:
-            return
-        from processing_profile_ui import ProcessingProfileDialog
+        self.show_page(4)
+
+    def settings_profiles_key(self):
+        return json.dumps(self.processing_profiles, sort_keys=True), self.profile_choice.currentData()
+
+    def update_video_feature(self, enabled):
+        if not self.set_video_processing_enabled(enabled):
+            control = self.settings_page.video_processing_switch
+            control.set_checked_immediately(self.video_processing_enabled)
+
+    def save_settings_profiles(self, profiles, selected):
+        import copy
         from processing_profiles import save_profiles
-        dialog = ProcessingProfileDialog(self.processing_profiles, self.profile_choice.currentData(), self)
-        dialog.model_settings.models_changed.connect(self.refresh_processing_models)
-        if dialog.exec() != QDialog.DialogCode.Accepted:
+        try:
+            save_profiles(self.preferences_root, profiles, selected)
+        except (OSError, ValueError) as error:
+            self.show_error('实验设置未能保存：' + str(error))
             return
-        self.processing_profiles = dialog.profiles
-        save_profiles(self.preferences_root, self.processing_profiles, dialog.selected)
-        self.refresh_profiles(dialog.selected)
-        self.profile_changed()
+        self.processing_profiles = copy.deepcopy(profiles)
+        self.refresh_profiles(selected)
+        self.output_hz.setValue(self.current_profile()['sampling_hz'])
+        self.settings_page.reload(self.processing_profiles, selected, self.video_processing_enabled)
+        self._settings_profiles_key = self.settings_profiles_key()
+        self.settings_page.status.setText('已保存')
+
+    def open_recycle_bin(self):
+        from processor_data_library import RemovedDataDialog
+        if self.data_page.busy:
+            return
+        dialog = RemovedDataDialog(self.data_page.browser, self)
+        dialog.exec()
+        dialog.deleteLater()
 
     def show_about(self):
-        dialog = QDialog(self)
-        dialog.setWindowTitle('关于')
-        dialog.setMinimumWidth(360)
-        layout = QVBoxLayout(dialog)
-        artwork = edition_brand_pixmap('logo_p2.png', 40, 34)
-        heading = QHBoxLayout()
-        heading.setSpacing(8)
-        logo = self.mark('eye', 34)
-        if not artwork.isNull():
-            logo.setFixedSize(40, 34)
-            logo.setAlignment(Qt.AlignmentFlag.AlignCenter)
-            logo.setPixmap(artwork)
-        heading.addWidget(logo)
-        heading.addWidget(label('QAAS-Eyetracker 数据处理', 'ProcessorHeading'))
-        heading.addStretch()
-        layout.addLayout(heading)
-        layout.addWidget(label('批量处理实验记录，查看注视点分布与回放。', 'ProcessorSubtitle', wrap=True))
-        self.add_dialog_actions(layout, dialog)
-        install_chrome(dialog, resizable=False, show_caption=False)
-        dialog.exec()
+        self.show_page(5)
+
+    def build_about_page(self):
+        page=QWidget();page.setObjectName('ProcessorMain');page.setAttribute(Qt.WidgetAttribute.WA_StyledBackground)
+        outer=QVBoxLayout(page);outer.setContentsMargins(24,24,24,24);outer.setSpacing(18)
+        outer.addWidget(page_header('关于','QAAS-Eyetracker 眼动数据工作台'))
+        row=QHBoxLayout();row.setSpacing(18)
+        hero=AboutHero();hero.setMinimumHeight(500)
+        contents=QVBoxLayout(hero);contents.setContentsMargins(48,44,48,44);contents.setSpacing(16)
+        eye=WorkspaceEye();eye.setFixedSize(70,70);contents.addWidget(eye)
+        contents.addSpacing(12);contents.addWidget(label('VERSION 2.4.0','WorkspaceAboutVersion'))
+        contents.addWidget(label('QAAS-Eyetracker','WorkspaceAboutTitle'))
+        contents.addWidget(label('数据处理工作台','WorkspaceAboutSubtitle'))
+        contents.addSpacing(8);contents.addWidget(label('批量处理实验记录，查看注视点分布与回放。','WorkspaceAboutDescription',wrap=True))
+        contents.addStretch()
+        badges=QHBoxLayout();badges.setSpacing(12)
+        for text in ('实验处理','注视分析','结果回放'):badges.addWidget(label(text,'WorkspaceAboutBadge'))
+        badges.addStretch();contents.addLayout(badges)
+        row.addWidget(hero,2)
+        info=QWidget();info.setObjectName('ProcessorCard');info.setAttribute(Qt.WidgetAttribute.WA_StyledBackground)
+        info.setMinimumHeight(416)
+        details=QVBoxLayout(info);details.setContentsMargins(24,30,24,26);details.setSpacing(18)
+        for index,(title,value) in enumerate((('出版单位','浙江大学求是高等研究院'),('联系方式','arrowflash'),
+                ('软件版本','QAAS-Eyetracker 2.4.0'),('运行环境','Windows 本地数据处理'))):
+            if index:details.addWidget(divider())
+            details.addWidget(label(title,'WorkspaceFieldLabel'))
+            content=label(value,'WorkspaceAboutValue',wrap=True);content.setTextInteractionFlags(Qt.TextInteractionFlag.TextSelectableByMouse)
+            details.addWidget(content)
+        row.addWidget(info,1,Qt.AlignmentFlag.AlignTop)
+        outer.addLayout(row);outer.addStretch()
+        self._about_layout=row
+        return page
 
     @staticmethod
     def add_dialog_actions(layout, dialog, *, save=False):
@@ -1192,13 +1384,56 @@ class ProcessorWindow(QMainWindow):
         self.update_actions()
         if not self._preferences_ready:
             return
-        from processing_hardware import save_preferences
+        from processing_hardware import load_preferences, save_preferences
         try:
-            save_preferences(dict(device=self.device_choice.currentData(), jobs=self.cpu_jobs.value(),
-                                  cpu_threads=self.cpu_threads.value()),
-                             self.preferences_root)
+            preferences = load_preferences(self.preferences_root)
+            preferences.update(device=self.device_choice.currentData(), jobs=self.cpu_jobs.value(),
+                               cpu_threads=self.cpu_threads.value(), video_processing_enabled=self.video_processing_enabled,
+                               ui_font_size=self.ui_font_size)
+            save_preferences(preferences, self.preferences_root)
         except (OSError, ValueError) as error:
             self.show_error('处理设置未能保存：' + str(error))
+
+    def set_ui_font_size(self, size):
+        size=max(11,min(18,int(size)))
+        if size==self.ui_font_size:
+            return True
+        from processing_hardware import load_preferences, save_preferences
+        try:
+            preferences=load_preferences(self.preferences_root)
+            preferences['ui_font_size']=size
+            save_preferences(preferences,self.preferences_root)
+        except (OSError, ValueError) as error:
+            self.settings_page.set_ui_font_size(self.ui_font_size)
+            self.show_error('界面字体设置未能保存：'+str(error))
+            return False
+        self.ui_font_size=size
+        self.settings_page.set_ui_font_size(size)
+        apply_processor_font_size(self,size)
+        self.update_columns()
+        return True
+
+    def set_video_processing_enabled(self, enabled):
+        enabled = bool(enabled)
+        if enabled == self.video_processing_enabled:
+            return True
+        if self.busy or self.video_page.busy or self.test_page.busy or self.data_page.busy:
+            return False
+        from processing_hardware import load_preferences, save_preferences
+        try:
+            preferences = load_preferences(self.preferences_root)
+            preferences['video_processing_enabled'] = enabled
+            save_preferences(preferences, self.preferences_root)
+        except (OSError, ValueError) as error:
+            self.show_error('额外功能设置未能保存：' + str(error))
+            return False
+        self.video_processing_enabled = enabled
+        if self.settings_page.video_processing_switch.isChecked() != enabled:
+            self.settings_page.video_processing_switch.set_checked_immediately(enabled)
+        if not enabled and self.page_stack.currentIndex() == 1:
+            self.page_stack.setCurrentIndex(0)
+        self.update_columns()
+        return True
 
     def selected_device_available(self):
         selected = self.device_choice.currentData() or 'auto'
@@ -1212,20 +1447,32 @@ class ProcessorWindow(QMainWindow):
                    for item in self.hardware.get('cuda_devices', []))
 
     def choose_directory(self):
-        chosen = choose_source_directory(self, self.directory_input.text() or str(DATA_ROOT))
+        chosen = choose_source_directory(self, self._source_initial())
         if chosen:
             self.load_directory(chosen)
 
     def choose_zip(self):
-        chosen = choose_source_zip(self, self.directory_input.text() or str(DATA_ROOT))
+        chosen = choose_source_zip(self, self._source_initial())
         if chosen:
             self.load_directory(chosen)
 
     def scan_entered(self):
+        if self.source_paths and not self._source_input_dirty:
+            self.load_sources(self.source_paths)
+            return
         if not self.directory_input.text().strip():
             self.choose_directory()
             return
         self.load_directory(self.directory_input.text().strip())
+
+    def _source_initial(self):
+        if self.source_paths and not self._source_input_dirty:
+            return self.source_paths[0]
+        return self.directory_input.text().strip() or str(DATA_ROOT)
+
+    def _source_edited(self, _text):
+        self._source_input_dirty = True
+        self.directory_input.setToolTip('')
 
     def refresh_data_library(self):
         if not self._closing:
@@ -1246,20 +1493,21 @@ class ProcessorWindow(QMainWindow):
             self.statusBar().showMessage('数据目录登记失败：' + str(error), 8000)
 
     def choose_from_data(self, mode):
-        if self.busy or self.video_page.busy or self.test_page.busy:
+        if self.busy or self.video_page.busy or self.test_page.busy or self.data_page.busy:
             return
         picker = DataLibraryPicker(self.data_catalog, mode=mode, parent=self)
         picker.changed.connect(self.refresh_data_library)
-        if picker.exec() == QDialog.DialogCode.Accepted and picker.selected_path:
+        if picker.exec() == QDialog.DialogCode.Accepted and picker.selected_paths:
             if mode == 'test':
                 self.show_page(2)
-                self.test_page.set_directory(picker.selected_path)
+                self.test_page.set_sources(picker.selected_paths)
             else:
                 self.show_page(0)
-                self.load_directory(picker.selected_path)
+                self.load_sources(picker.selected_paths)
+        picker.deleteLater()
 
     def open_library_entry(self, entry):
-        if not entry.available or self.busy or self.video_page.busy or self.test_page.busy:
+        if not entry.available or self.busy or self.video_page.busy or self.test_page.busy or self.data_page.busy:
             self.refresh_data_library()
             return
         mode = entry.mode
@@ -1281,17 +1529,32 @@ class ProcessorWindow(QMainWindow):
             self.load_directory(entry.path)
 
     def load_directory(self, folder):
+        self.load_sources([folder])
+
+    def load_sources(self, sources):
         if self.busy:
             return
-        self.remember_data_source(folder)
-        self.directory = Path(folder).expanduser()
-        self.directory_input.setText(str(self.directory))
+        from processor_sources import normalize_sources, source_caption
+
+        try:
+            paths = normalize_sources(sources)
+        except (OSError, ValueError) as error:
+            self.show_error(str(error))
+            return
+        for path in paths:
+            self.remember_data_source(path)
+        self.source_paths = paths
+        self._source_input_dirty = False
+        self.directory = Path(paths[0])
+        self.directory_input.setText(source_caption(paths))
+        self.directory_input.setToolTip('\n'.join(paths))
         self.show_records([])
-        self.progress_title.setText('正在导入 ZIP' if self.directory.suffix.lower() == '.zip' else '正在扫描实验记录')
+        self.progress_title.setText('正在读取所选数据' if len(paths) > 1 else
+                                   '正在导入 ZIP' if self.directory.suffix.lower() == '.zip' else '正在扫描实验记录')
         self.progress_title.show()
         self.progress.setRange(0, 0)
         self.progress.show()
-        self.task = ScanTask(self.directory)
+        self.task = ScanTask(paths)
         self.task.progress.connect(self.scan_progress)
         self.task.done.connect(self.show_records)
         self.task.failed.connect(self.show_error)
@@ -1404,7 +1667,7 @@ class ProcessorWindow(QMainWindow):
             else:
                 table.setCurrentCell(-1, -1)
         table.blockSignals(blocked)
-        on_experiments = self.tabs.currentWidget() is table
+        on_experiments = self.tabs.currentIndex() == 0
         self.record_filters.setVisible(on_experiments)
         self.clear_filters.setEnabled(active)
         if active and on_experiments:
@@ -1471,7 +1734,11 @@ class ProcessorWindow(QMainWindow):
         pending = sum(bool(row.get('processable') and not row.get('complete')) for row in self.records)
         self.pending_value.setText(str(pending))
         self.completed_value.setText(str(complete))
-        self.directory_card.setVisible(bool(self.directory))
+        self.directory_card.show()
+        self.output_records.setText(str(complete))
+        self.output_people.setText(str(len({row.get("participant_id") or row.get("name") or row["path"] for row in self.records if row.get("complete")})))
+        self.output_issues.setText(str(sum(bool(row.get("error")) for row in self.records)))
+        self.output_summary.setText("全部记录处理完成" if self.records and complete==len(self.records) else "等待处理记录")
         self.data_stack.setCurrentWidget(self.table_view if self.records else self.drop_zone)
         self.select_all.setVisible(bool(self.records))
         self.select_none.setVisible(bool(self.records))
@@ -1494,7 +1761,7 @@ class ProcessorWindow(QMainWindow):
 
     def visual_folders(self):
         selected = []
-        if self.tabs.currentWidget() is self.record_table:
+        if self.tabs.currentIndex() == 0:
             selected = [row for index, row in self.visible_experiments() if row.get('complete')
                         and self.record_table.item(index, 0).checkState() == Qt.CheckState.Checked]
             table, records = self.record_table, self.records
@@ -1519,7 +1786,7 @@ class ProcessorWindow(QMainWindow):
     def pdf_records(self):
         """Keep acquisition identities until the export model has been chosen."""
         selected = []
-        if self.tabs.currentWidget() is self.record_table:
+        if self.tabs.currentIndex() == 0:
             table, records = self.record_table, self.records
             selected = [row for index, row in self.visible_experiments() if _analysis_models(row)
                         and table.item(index, 0).checkState() == Qt.CheckState.Checked]
@@ -1583,9 +1850,14 @@ class ProcessorWindow(QMainWindow):
         self.cpu_jobs.setEnabled(enabled)
         self.cpu_threads.setEnabled(enabled)
         self.thread_value.setText(str(self.cpu_threads.value()))
+        self.jobs_value.setText(str(self.cpu_jobs.value()))
+        if hasattr(self,"gpu_acceleration"):
+            available=bool((self.hardware or {}).get("cuda_available"))
+            self.gpu_acceleration.setEnabled(available and not self.busy)
+            self.gpu_acceleration.set_checked_immediately(available and self.device_choice.currentData()!= "cpu")
 
     def start_processing(self):
-        if self.busy or self.video_page.busy or self.test_page.busy:
+        if self.busy or self.video_page.busy or self.test_page.busy or self.data_page.busy:
             return
         checked_paths = set(self.selected_folders())
         if not checked_paths:
@@ -1874,6 +2146,10 @@ class ProcessorWindow(QMainWindow):
                 QMessageBox.warning(self, '无法保存', str(error))
 
     def closeEvent(self, event):
+        if self.data_page.busy:
+            QMessageBox.information(self, "正在处理数据文件", "请等待移除或恢复完成后再关闭程序。")
+            event.ignore()
+            return
         for page in (self.video_page, self.test_page):
             if page.busy:
                 page.request_stop()

@@ -41,7 +41,7 @@ Kotlin 文件均在 `native_app/app/src/main/java/org/qaas/eyetracker/`：
 
 | 文件 | 功能 |
 |---|---|
-| `MainActivity.kt`、`NativeStyle.kt` | 首页、人员、设置、历史与样式 |
+| `MainActivity.kt`、`CaptureDashboard.kt`、`NativeStyle.kt`、`NativeLineIcon.kt` | 首页布局、人员、设置、历史、样式与线条图标 |
 | `SchemeEditor.kt`、`NativeColorPalette.kt`、`NativeMarkerSizeControl.kt` | 分区编辑、调色板、像素尺寸 |
 | `NativeFlow.kt`、`ExperimentView.kt`、`StimulusDrawing.kt` | 实验、测试、倒计时与刺激播放 |
 | `CameraEngine.kt`、`CameraOrientation.kt`、`RecordingBoundary.kt` | 相机、方向、编码与时间边界 |

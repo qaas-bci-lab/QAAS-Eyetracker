@@ -4,14 +4,15 @@ from pathlib import Path
 
 from PyQt6.QtCore import QSize, Qt, QThread, QUrl, pyqtSignal
 from PyQt6.QtGui import QDesktopServices
-from PyQt6.QtWidgets import (QCheckBox, QComboBox, QDoubleSpinBox, QFileDialog,
-                             QFormLayout, QHBoxLayout, QLineEdit, QMessageBox,
-                             QProgressBar, QScrollArea, QSpinBox, QVBoxLayout, QWidget)
+from PyQt6.QtWidgets import (QBoxLayout, QCheckBox, QComboBox, QDoubleSpinBox, QFileDialog,
+                             QFormLayout, QGridLayout, QHBoxLayout, QLineEdit, QMessageBox,
+                             QProgressBar, QScrollArea, QSizePolicy, QSpinBox, QVBoxLayout, QWidget)
 
 from model_runtime import DEFAULT_PROCESSING_MODEL_ID, model_choices
 from processing_control import ProcessingControl
 from processing_profiles import DEFAULT_VIDEO_RESOLUTION, camera_geometry_status, default_profile
 from processor_art import processor_icon
+from processor_workspace_ui import page_header, section_header, field_box, divider
 from ui_components import button, label
 
 
@@ -63,47 +64,86 @@ class VideoProcessingPage(QWidget):
 
         layout = QVBoxLayout(self)
         layout.setContentsMargins(0, 0, 0, 0)
-        scroll = QScrollArea()
-        scroll.setWidgetResizable(True)
-        scroll.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
+        self.scroll = QScrollArea()
+        self.scroll.setWidgetResizable(True)
+        self.scroll.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
         body = QWidget()
         body.setObjectName('ProcessorMain')
         body.setAttribute(Qt.WidgetAttribute.WA_StyledBackground)
         content = QVBoxLayout(body)
-        content.setContentsMargins(24, 22, 24, 24)
-        content.setSpacing(14)
-        content.addWidget(label('视频处理', 'ProcessorTitle'))
+        content.setContentsMargins(24, 24, 24, 24)
+        content.setSpacing(18)
+        content.addWidget(page_header('视频处理', '导入眼动视频，配置分析参数并导出处理结果'))
+        columns = QWidget()
+        self.columns = QBoxLayout(QBoxLayout.Direction.LeftToRight, columns)
+        self.columns.setContentsMargins(0, 0, 0, 0)
+        self.columns.setSpacing(18)
+        left = QWidget()
+        left.setMinimumWidth(0)
+        main = QVBoxLayout(left)
+        main.setContentsMargins(0, 0, 0, 0)
+        main.setSpacing(18)
+        main.setAlignment(Qt.AlignmentFlag.AlignTop)
+        self.columns.addWidget(left, 1)
 
-        files, file_fields = self._card('视频与输出')
+        files, file_fields = self._card('视频与输出', 'video', '本地视频文件')
         self.source_path = QLineEdit()
         self.source_path.setReadOnly(True)
         self.source_path.setAcceptDrops(False)
         self.source_path.setPlaceholderText('选择或拖入一个前置摄像头视频')
+        self.source_path.setAccessibleName('视频文件')
+        self.source_path.setObjectName('ProcessorVideoSource')
+        self.source_path.setMinimumWidth(0)
+        self.source_path.setStyleSheet('QLineEdit#ProcessorVideoSource { border:0; background:transparent; '
+                                       'font-weight:600; padding:0; min-height:24px; } '
+                                       'QLineEdit#ProcessorVideoSource:focus { border:1px solid #2563eb; border-radius:4px; }')
         self.output_path = QLineEdit()
         self.output_path.setReadOnly(True)
         self.output_path.setAcceptDrops(False)
         self.output_path.setPlaceholderText('默认保存到视频所在文件夹')
-        file_fields.addLayout(self._file_row(
-            self.source_path, '选择视频', 'folder', self.choose_video, '视频文件'))
+        self.output_path.setMinimumHeight(40)
+        drop = QWidget()
+        drop.setObjectName('ProcessorDropZone')
+        drop.setMinimumHeight(92)
+        drop_fields = QHBoxLayout(drop)
+        drop_fields.setContentsMargins(16, 14, 16, 14)
+        drop_fields.setSpacing(16)
+        source_icon = label('')
+        source_icon.setFixedSize(52, 52)
+        source_icon.setAlignment(Qt.AlignmentFlag.AlignCenter)
+        source_icon.setPixmap(processor_icon('video', color='#a6d9ff', size=24).pixmap(24, 24))
+        source_icon.setStyleSheet('background:#163a70; border-radius:14px;')
+        drop_fields.addWidget(source_icon)
+        source_text = QVBoxLayout()
+        source_text.setSpacing(2)
+        source_text.addWidget(self.source_path)
+        source_text.addWidget(label('支持 MP4、AVI、MOV 等格式，视频仅在本地处理', 'Muted', wrap=True))
+        drop_fields.addLayout(source_text, 1)
+        self.choose_video_button = self._button('选择视频', 'folder', self.choose_video)
+        drop_fields.addWidget(self.choose_video_button)
+        file_fields.addWidget(drop)
         file_fields.addLayout(self._file_row(
             self.output_path, '另存为', 'file', self.choose_output, '输出 TXT 路径'))
-        content.addWidget(files)
+        main.addWidget(files)
 
-        self.geometry_card, geometry = self._card('分析设置')
-        settings = QFormLayout()
-        settings.setRowWrapPolicy(QFormLayout.RowWrapPolicy.WrapLongRows)
-        settings.setFieldGrowthPolicy(QFormLayout.FieldGrowthPolicy.AllNonFixedFieldsGrow)
-        settings.setSpacing(10)
-        geometry.addLayout(settings)
+        self.geometry_card, geometry = self._card('分析设置', 'sliders', '屏幕坐标以厘米为单位')
+        self.geometry_grid = QGridLayout()
+        self.geometry_grid.setContentsMargins(0, 0, 0, 0)
+        self.geometry_grid.setHorizontalSpacing(14)
+        self.geometry_grid.setVerticalSpacing(14)
+        geometry.addLayout(self.geometry_grid)
         self.models = QComboBox()
         self.models.setAccessibleName('视频处理模型')
+        self.models.setMinimumContentsLength(12)
+        self.models.setSizeAdjustPolicy(QComboBox.SizeAdjustPolicy.AdjustToMinimumContentsLengthWithIcon)
         self.refresh_models()
-        settings.addRow('模型', self.models)
+        self.main_fields = [field_box('模型', self.models)]
         self.geometry_fields = {}
         for key, title in (('screen_width_cm', '屏幕宽度'), ('screen_height_cm', '屏幕高度')):
-            settings.addRow(title, self._geometry_field(key, 1, 300, ' cm'))
+            self.main_fields.append(field_box(title, self._geometry_field(key, 1, 300, ' cm')))
         geometry.addWidget(label('以屏幕中心为坐标原点，单位为厘米。视频使用未校准的注视估计。',
                                  'Muted', wrap=True))
+        geometry.addWidget(divider())
 
         self.advanced_toggle = self._button('高级参数', 'settings', self._toggle_advanced)
         self.advanced_toggle.setObjectName('ProcessorAdvancedToggle')
@@ -111,7 +151,9 @@ class VideoProcessingPage(QWidget):
         settings_actions = QHBoxLayout()
         settings_actions.addWidget(self.advanced_toggle)
         settings_actions.addStretch(1)
-        settings_actions.addWidget(button('恢复默认', self._reset_geometry, quiet=True))
+        reset_geometry = self._button('恢复默认', 'refresh', self._reset_geometry)
+        reset_geometry.setProperty('quiet', True)
+        settings_actions.addWidget(reset_geometry)
         geometry.addLayout(settings_actions)
 
         self.advanced_panel = QWidget()
@@ -147,17 +189,33 @@ class VideoProcessingPage(QWidget):
         self.advanced_panel.hide()
         geometry.addWidget(self.advanced_panel)
         self._reset_geometry()
-        content.addWidget(self.geometry_card)
+        main.addWidget(self.geometry_card)
 
-        run, run_fields = self._card('处理结果')
-        self.status = label('选择视频后开始处理', 'Muted', wrap=True)
+        run, run_fields = self._card('处理结果', 'chart', '选择视频后开始处理')
+        waiting = QWidget()
+        waiting.setObjectName('ProcessorInsetPanel')
+        waiting.setMinimumHeight(84)
+        waiting_layout = QHBoxLayout(waiting)
+        waiting_layout.setContentsMargins(20, 16, 20, 16)
+        waiting_layout.setSpacing(18)
+        waiting_icon = label('')
+        waiting_icon.setPixmap(processor_icon('play', size=26).pixmap(26, 26))
+        waiting_layout.addWidget(waiting_icon)
+        waiting_text = QVBoxLayout()
+        waiting_text.setSpacing(5)
+        self.status = label('等待视频输入', 'ProcessorStatLabel', wrap=True)
         self.status.setTextFormat(Qt.TextFormat.PlainText)
         self.status.setTextInteractionFlags(Qt.TextInteractionFlag.TextSelectableByMouse)
-        run_fields.addWidget(self.status)
+        waiting_text.addWidget(self.status)
+        self.result_hint = label('完成参数配置后，处理进度与输出文件将在这里显示', 'Muted', wrap=True)
+        waiting_text.addWidget(self.result_hint)
+        waiting_layout.addLayout(waiting_text, 1)
+        run_fields.addWidget(waiting)
         self.progress = QProgressBar()
         self.progress.setTextVisible(False)
         self.progress.hide()
         run_fields.addWidget(self.progress)
+        run_fields.addWidget(divider())
         actions = QHBoxLayout()
         self.open_result = self._button('打开数据 TXT', 'file', self._open_result)
         self.open_result.setEnabled(False)
@@ -174,11 +232,66 @@ class VideoProcessingPage(QWidget):
         actions.addWidget(self.stop_button)
         actions.addWidget(self.start_button)
         run_fields.addLayout(actions)
-        content.addWidget(run)
+        main.addWidget(run)
+        self.sidebar = QWidget()
+        self.sidebar.setMinimumWidth(0)
+        side = QVBoxLayout(self.sidebar)
+        side.setContentsMargins(0, 0, 0, 0)
+        side.setSpacing(18)
+        side.setAlignment(Qt.AlignmentFlag.AlignTop)
+        summary_card, summary_fields = self._card('任务摘要', 'activity')
+        summary_fields.setSpacing(14)
+        self.summary_values = {}
+        for index, (key, title, initial) in enumerate((
+                ('source', '输入视频', '尚未选择'), ('model', '分析模型', ''),
+                ('output', '输出目录', '跟随源文件'), ('status', '处理状态', '等待开始'))):
+            if index:
+                summary_fields.addWidget(divider())
+            group = QVBoxLayout()
+            group.setSpacing(5)
+            group.addWidget(label(title, 'Muted'))
+            value = label(initial, 'ProcessorStatLabel', wrap=True)
+            value.setTextFormat(Qt.TextFormat.PlainText)
+            value.setMinimumWidth(0)
+            value.setSizePolicy(QSizePolicy.Policy.Ignored, QSizePolicy.Policy.Preferred)
+            group.addWidget(value)
+            self.summary_values[key] = value
+            summary_fields.addLayout(group)
+        summary_card.setMinimumHeight(346)
+        side.addWidget(summary_card)
+        flow_card, flow_fields = self._card('处理流程', 'layers')
+        flow_card.setMinimumHeight(318)
+        self.flow_steps = []
+        for index, (title, detail) in enumerate((
+                ('导入视频', '选择本地前置摄像头视频'), ('配置参数', '确认模型与屏幕尺寸'),
+                ('导出结果', '查看注视数据与分析文件'))):
+            row = QHBoxLayout()
+            row.setSpacing(12)
+            step = label(str(index + 1))
+            step.setFixedSize(30, 30)
+            step.setAlignment(Qt.AlignmentFlag.AlignCenter)
+            self.flow_steps.append(step)
+            row.addWidget(step, 0, Qt.AlignmentFlag.AlignTop)
+            texts = QVBoxLayout()
+            texts.setSpacing(6)
+            texts.addWidget(label(title, 'ProcessorStatLabel'))
+            texts.addWidget(label(detail, 'Muted', wrap=True))
+            row.addLayout(texts, 1)
+            flow_fields.addLayout(row)
+            if index != 2:
+                flow_fields.addStretch(1)
+        side.addWidget(flow_card)
+        self.columns.addWidget(self.sidebar, 0, Qt.AlignmentFlag.AlignTop)
+        content.addWidget(columns)
         content.addStretch(1)
         self.files_card = files
-        scroll.setWidget(body)
-        layout.addWidget(scroll)
+        self.scroll.setWidget(body)
+        layout.addWidget(self.scroll)
+        self.models.currentIndexChanged.connect(self._update_summary)
+        self.source_path.textChanged.connect(self._update_summary)
+        self.output_path.textChanged.connect(self._update_summary)
+        self._layout_columns()
+        self._update_summary()
 
     def refresh_models(self):
         previous = self.models.currentData() or DEFAULT_PROCESSING_MODEL_ID
@@ -191,14 +304,14 @@ class VideoProcessingPage(QWidget):
         self.models.blockSignals(blocked)
 
     @staticmethod
-    def _card(title):
+    def _card(title, icon='file', detail=''):
         card = QWidget()
         card.setObjectName('ProcessorCard')
         card.setAttribute(Qt.WidgetAttribute.WA_StyledBackground)
         fields = QVBoxLayout(card)
-        fields.setContentsMargins(18, 14, 18, 14)
-        fields.setSpacing(10)
-        fields.addWidget(label(title, 'ProcessorHeading'))
+        fields.setContentsMargins(20, 20, 20, 20)
+        fields.setSpacing(14)
+        fields.addWidget(section_header(title, icon, detail))
         return card, fields
 
     @staticmethod
@@ -206,7 +319,49 @@ class VideoProcessingPage(QWidget):
         action = button(title, callback, primary=primary)
         action.setIcon(processor_icon(symbol, color='#FFFFFF' if primary else '#245BFF'))
         action.setIconSize(QSize(17, 17))
+        action.setMinimumHeight(40)
         return action
+
+    def resizeEvent(self, event):
+        super().resizeEvent(event)
+        if hasattr(self, 'sidebar'):
+            self._layout_columns()
+
+    def _layout_columns(self):
+        wide = self.width() >= 1120
+        self.columns.setDirection(QBoxLayout.Direction.LeftToRight if wide else QBoxLayout.Direction.TopToBottom)
+        self.sidebar.setFixedWidth(310) if wide else self.sidebar.setMaximumWidth(16777215)
+        if not wide:
+            self.sidebar.setMinimumWidth(0)
+        width = self.width() - 48 - (328 if wide else 0)
+        columns = 3 if width >= 720 else 2 if width >= 450 else 1
+        for item in self.main_fields:
+            self.geometry_grid.removeWidget(item)
+        for column in range(3):
+            self.geometry_grid.setColumnStretch(column, 1 if column < columns else 0)
+        for index, item in enumerate(self.main_fields):
+            self.geometry_grid.addWidget(item, index // columns, index % columns)
+
+    def _set_status(self, text):
+        self.status.setText(text)
+        self._update_summary()
+
+    def _update_summary(self, *_):
+        if not hasattr(self, 'summary_values'):
+            return
+        source, output = self.source_path.text(), self.output_path.text()
+        values = dict(source=Path(source).name if source else '尚未选择',
+                      model=self.models.currentText() or '暂无可用模型',
+                      output=str(Path(output).parent) if output else '跟随源文件',
+                      status=self.status.text() if source else '等待开始')
+        for key, value in values.items():
+            self.summary_values[key].setText(value)
+            self.summary_values[key].setToolTip(value)
+        self.result_hint.setVisible(not source)
+        current = 2 if self._result else 1 if source else 0
+        for index, step in enumerate(self.flow_steps):
+            step.setStyleSheet('background:#2563eb; color:white; border:1px solid #2563eb; border-radius:15px;'
+                              if index == current else 'background:#f0f5fc; color:#607da5; border:1px solid #dce6f5; border-radius:15px;')
 
     def _file_row(self, field, title, symbol, callback, accessible_name):
         field.setAccessibleName(accessible_name)
@@ -289,7 +444,7 @@ class VideoProcessingPage(QWidget):
         self.open_result.setEnabled(False)
         self.start_button.setEnabled(True)
         self.progress.hide()
-        self.status.setText('可以开始处理')
+        self._set_status('可以开始处理')
 
     def dragEnterEvent(self, event):
         urls = event.mimeData().urls()
@@ -310,13 +465,13 @@ class VideoProcessingPage(QWidget):
         source = Path(self.source_path.text())
         destination = Path(self.output_path.text())
         if not source.is_file() or not self.output_path.text():
-            self.status.setText('请选择可读取的视频和 TXT 保存位置')
+            self._set_status('请选择可读取的视频和 TXT 保存位置')
             return
         if not destination.parent.is_dir() or destination.is_dir():
-            self.status.setText('TXT 保存位置无效，请重新选择')
+            self._set_status('TXT 保存位置无效，请重新选择')
             return
         if source.resolve() == destination.resolve():
-            self.status.setText('请选择与原视频不同的保存位置')
+            self._set_status('请选择与原视频不同的保存位置')
             return
         if destination.exists() and QMessageBox.question(
                 self, '替换文件', f'已存在 {destination.name}，要替换它吗？',
@@ -326,7 +481,7 @@ class VideoProcessingPage(QWidget):
         try:
             options = self.processing_options() | {'model_id': self.models.currentData()}
         except ValueError as error:
-            self.status.setText(str(error))
+            self._set_status(str(error))
             return
         self._worker = VideoProcessingWorker(source, destination, self._profile(), options, self)
         self._worker.progress.connect(self._on_progress)
@@ -347,7 +502,7 @@ class VideoProcessingPage(QWidget):
         self.stop_button.show()
         self.progress.setRange(0, 0)
         self.progress.show()
-        self.status.setText('正在打开视频并加载模型…')
+        self._set_status('正在打开视频并加载模型…')
         self._worker.start()
         self.busy_changed.emit(True)
 
@@ -358,14 +513,14 @@ class VideoProcessingPage(QWidget):
         paused = not worker.control.is_paused()
         worker.control.set_paused(paused)
         self.pause_button.setText('继续' if paused else '暂停')
-        self.status.setText('已暂停' if paused else '正在继续处理…')
+        self._set_status('已暂停' if paused else '正在继续处理…')
 
     def request_stop(self):
         if self.busy:
             self._worker.control.cancel()
             self.pause_button.setEnabled(False)
             self.stop_button.setEnabled(False)
-            self.status.setText('正在取消处理…')
+            self._set_status('正在取消处理…')
 
     def _on_progress(self, done, total):
         if not self._worker or self._worker.control.is_cancelled() or self._worker.control.is_paused():
@@ -373,7 +528,7 @@ class VideoProcessingPage(QWidget):
         if total > 0:
             self.progress.setRange(0, 100)
             self.progress.setValue(min(99, int(100 * done / total)))
-        self.status.setText(f'正在处理视频，已完成 {done} 帧')
+        self._set_status(f'正在处理视频，已完成 {done} 帧')
 
     def _on_completed(self, result):
         self._result = Path(result['path'])
@@ -382,14 +537,14 @@ class VideoProcessingPage(QWidget):
         valid = result['valid_frames']
         model = dict(model_choices()).get(result['model_id'], result['model_id'])
         if valid:
-            self.status.setText(f'{model}，TXT 已保存，有效注视帧 {valid} / {result["frames"]}')
+            self._set_status(f'{model}，TXT 已保存，有效注视帧 {valid} / {result["frames"]}')
         else:
-            self.status.setText(f'{model}，TXT 已保存，视频中未识别到有效注视点')
+            self._set_status(f'{model}，TXT 已保存，视频中未识别到有效注视点')
         self.open_result.setEnabled(self._result.is_file())
 
     def _on_failed(self, message):
         self.progress.hide()
-        self.status.setText(f'处理失败：{message}')
+        self._set_status(f'处理失败：{message}')
 
     def _on_cancelled(self):
         self.progress.hide()
@@ -397,9 +552,9 @@ class VideoProcessingPage(QWidget):
         if destination.is_file():
             self._result = destination
             self.open_result.setEnabled(True)
-            self.status.setText('已取消处理，原有 TXT 已保留')
+            self._set_status('已取消处理，原有 TXT 已保留')
         else:
-            self.status.setText('已取消处理')
+            self._set_status('已取消处理')
 
     def _on_finished(self):
         worker = self._worker
@@ -417,6 +572,6 @@ class VideoProcessingPage(QWidget):
         if self._result and self._result.is_file():
             if QDesktopServices.openUrl(QUrl.fromLocalFile(str(self._result))):
                 return
-            self.status.setText(f'请手动打开 TXT：{self._result}')
+            self._set_status(f'请手动打开 TXT：{self._result}')
         else:
-            self.status.setText('TXT 文件已移动或删除')
+            self._set_status('TXT 文件已移动或删除')

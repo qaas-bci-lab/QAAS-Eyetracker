@@ -7,12 +7,13 @@ import math
 from pathlib import Path
 from statistics import mean
 
-from PyQt6.QtCore import Qt, QThread, QTimer, QUrl, pyqtSignal
+from PyQt6.QtCore import QEvent, Qt, QThread, QTimer, QUrl, pyqtSignal
 from PyQt6.QtGui import QDesktopServices, QPixmap
 from PyQt6.QtMultimedia import QMediaPlayer
 from PyQt6.QtWidgets import (
-    QAbstractItemView, QCheckBox, QDialog, QFrame, QHBoxLayout, QHeaderView, QProgressBar,
-    QScrollArea, QTableWidget, QTableWidgetItem, QTabWidget, QVBoxLayout, QWidget,
+    QAbstractItemView, QBoxLayout, QCheckBox, QComboBox, QDialog, QFrame,
+    QHBoxLayout, QHeaderView, QProgressBar, QScrollArea, QStackedWidget,
+    QTableWidget, QTableWidgetItem, QTabWidget, QVBoxLayout, QWidget,
 )
 
 from experiment_plot_paths import experiment_plot_path
@@ -24,6 +25,7 @@ from window_chrome import install_chrome
 class _AnalysisTask(QThread):
     progress = pyqtSignal(int, str)
     replay_ready = pyqtSignal(int, object)
+    summary_ready = pyqtSignal(int, object)
     failed = pyqtSignal(int, str)
 
     def __init__(self, folders, parent, *, stft_window_s, replay=False):
@@ -44,6 +46,8 @@ class _AnalysisTask(QThread):
                     self.replay_ready.emit(index, ensure_session_visuals(folder, on_progress=report))
                 else:
                     self.ensure_record(folder, stft_window_s=self.stft_window_s, on_progress=report)
+                    from experiment_result_summary import summarize_experiment
+                    self.summary_ready.emit(index, summarize_experiment(folder))
             except Exception as error:
                 self.failed.emit(index, str(error) or '实验分析未能生成')
 
@@ -146,6 +150,168 @@ class _PlotPanel(QWidget):
         self.open_image.setEnabled(exists)
 
 
+class _ResponsiveGallery(QWidget):
+    def __init__(self, *, stacked=False):
+        super().__init__()
+        self.stacked = stacked
+        self.row = QBoxLayout(QBoxLayout.Direction.LeftToRight, self)
+        self.row.setContentsMargins(2, 8, 2, 2)
+        self.row.setSpacing(14)
+
+    def arrange(self, width):
+        font_size = self.font().pixelSize()
+        if font_size <= 0:
+            font_size = self.fontMetrics().height() * .75
+        threshold = 880 * max(1, font_size / 13)
+        direction = (QBoxLayout.Direction.TopToBottom if self.stacked or width < threshold
+                     else QBoxLayout.Direction.LeftToRight)
+        if direction != self.row.direction():
+            self.row.setDirection(direction)
+
+    def eventFilter(self, watched, event):
+        if event.type() == QEvent.Type.Resize:
+            self.arrange(watched.width())
+        return super().eventFilter(watched, event)
+
+    def resizeEvent(self, event):
+        self.arrange(self.parentWidget().width() if self.parentWidget() else self.width())
+        super().resizeEvent(event)
+
+
+class _SummaryPanel(QFrame):
+    def __init__(self):
+        super().__init__()
+        self.summary_data = None
+        layout = QVBoxLayout(self)
+        layout.setContentsMargins(8, 4, 8, 8)
+        layout.setSpacing(10)
+        self.period = _plain_label('正在读取已处理结果', 'Muted')
+        layout.addWidget(self.period)
+        self.table = QTableWidget(10, 3)
+        self.table.setAccessibleName('实验数值汇总，结果及单位')
+        self.table.setHorizontalHeaderLabels(('指标', '数值', '单位'))
+        self.table.setEditTriggers(QAbstractItemView.EditTrigger.NoEditTriggers)
+        self.table.setSelectionBehavior(QAbstractItemView.SelectionBehavior.SelectRows)
+        self.table.verticalHeader().hide()
+        self.table.verticalHeader().setDefaultSectionSize(36)
+        self.table.horizontalHeader().setSectionResizeMode(0, QHeaderView.ResizeMode.Stretch)
+        for column in (1, 2):
+            self.table.horizontalHeader().setSectionResizeMode(column, QHeaderView.ResizeMode.ResizeToContents)
+        self.table.setMinimumHeight(400)
+        self.table.installEventFilter(self)
+        self.values = {}
+        specs = (('duration_s', '分析时长', '分:秒'), ('valid_ratio', '有效坐标占比', '%'),
+                 ('valid_count', '有效坐标 / 导出样本', '个'),
+                 ('distance_median_cm', '距参考中心中位数', 'cm'),
+                 ('distance_p90_cm', '距参考中心 P90', 'cm'),
+                 ('off_target_ratio', '距离超过 3 cm 的占比', '%'),
+                 ('pre_mean_cm', '前校准平均距靶', 'cm'), ('post_mean_cm', '后校准平均距靶', 'cm'),
+                 ('delta_cm', '校准均值变化 · 后减前', 'cm'), ('matched_targets', '前后校准配对点', '点'))
+        for index, (key, caption, unit) in enumerate(specs):
+            value = QTableWidgetItem('—')
+            value.setTextAlignment(Qt.AlignmentFlag.AlignCenter)
+            self.table.setItem(index, 0, QTableWidgetItem(caption))
+            self.table.setItem(index, 1, value)
+            unit_cell = QTableWidgetItem(unit)
+            unit_cell.setTextAlignment(Qt.AlignmentFlag.AlignCenter)
+            self.table.setItem(index, 2, unit_cell)
+            self.values[key] = value
+        layout.addWidget(self.table)
+        self.facts = _plain_label('', 'Muted')
+        layout.addWidget(self.facts)
+        self.details_toggle = button('查看统计口径', self.toggle_details)
+        self.details_toggle.setCheckable(True)
+        self.details_toggle.setAccessibleName('展开或收起统计口径')
+        layout.addWidget(self.details_toggle, 0, Qt.AlignmentFlag.AlignLeft)
+        self.details = _plain_label('', 'Muted')
+        self.details.hide()
+        layout.addWidget(self.details)
+        layout.addStretch()
+
+    def eventFilter(self, watched, event):
+        if watched is self.table and event.type() in (
+                QEvent.Type.Show, QEvent.Type.Resize, QEvent.Type.FontChange, QEvent.Type.StyleChange):
+            QTimer.singleShot(0, self.fit_table)
+        return super().eventFilter(watched, event)
+
+    def fit_table(self):
+        self.table.resizeRowsToContents()
+        height = self.table.horizontalHeader().height() + sum(
+            self.table.rowHeight(row) for row in range(self.table.rowCount())) + 2 * self.table.frameWidth() + 4
+        if self.table.height() != height:
+            self.table.setFixedHeight(height)
+
+    def toggle_details(self):
+        expanded = self.details_toggle.isChecked()
+        self.details.setVisible(expanded)
+        self.details_toggle.setText('收起统计口径' if expanded else '查看统计口径')
+
+    def set_summary(self, summary):
+        self.summary_data = summary
+        metrics, calibration = summary['metrics'], summary['calibration']
+        def clock(value):
+            minutes, seconds = divmod(round(value or 0), 60)
+            return f'{minutes}:{seconds:02d}'
+        self.period.setText(f"分析时段 {clock(metrics['start_s'])}–{clock(metrics['end_s'])}")
+        for key in self.values:
+            value = calibration[key] if key in calibration else metrics[key]
+            if value is None:
+                text = '—'
+            elif key == 'valid_count':
+                text = f"{value:,} / {metrics['sample_count']:,}"
+            elif key == 'matched_targets':
+                text = f"{value} / {calibration['target_count']}"
+            elif key == 'duration_s':
+                text = clock(value)
+            elif key.endswith('ratio'):
+                text = f'{100 * value:.1f}'
+            else:
+                text = f'{value:+.2f}' if key == 'delta_cm' else f'{value:.2f}'
+            self.values[key].setText(text)
+        hz = metrics['sample_hz']
+        if hz:
+            self.period.setText(self.period.text() + f'　|　输出采样率 {hz:g} Hz')
+        self.facts.setText(f"距离统计使用 {metrics['distance_count']:,} 个有效距离样本。"
+                           '前后校准均值按配对点等权计算。')
+        self.details.setText('\n\n'.join(summary['details']))
+
+    def show_error(self, message):
+        self.period.setText('结果暂不可用')
+        self.facts.setText(message)
+
+
+class _ChartGroup(QWidget):
+    def __init__(self):
+        super().__init__()
+        layout = QVBoxLayout(self)
+        layout.setContentsMargins(0, 6, 0, 0)
+        layout.setSpacing(8)
+        row = QHBoxLayout()
+        self.choice = QComboBox()
+        self.choice.setAccessibleName('选择分析图表')
+        self.choice.setMinimumWidth(190)
+        row.addWidget(self.choice)
+        self.description = _plain_label('', 'Muted')
+        row.addWidget(self.description, 1)
+        layout.addLayout(row)
+        self.stack = QStackedWidget()
+        layout.addWidget(self.stack, 1)
+        self.descriptions = []
+        self.choice.currentIndexChanged.connect(self.select)
+
+    def add_chart(self, title, filename, description, widget):
+        self.descriptions.append(description)
+        self.stack.addWidget(widget)
+        self.choice.addItem(title, filename)
+
+    def select(self, index):
+        self.stack.setCurrentIndex(index)
+        self.description.setText(self.descriptions[index] if index >= 0 else '')
+
+    def current_filename(self):
+        return self.choice.currentData()
+
+
 _CALIBRATION_COLUMNS = (
     ('pre_dx_cm', '前 X'), ('pre_dy_cm', '前 Y'), ('pre_mean_radial_cm', '前距靶'),
     ('post_dx_cm', '后 X'), ('post_dy_cm', '后 Y'), ('post_mean_radial_cm', '后距靶'),
@@ -205,8 +371,8 @@ class _CalibrationTable(QWidget):
         table.setAlternatingRowColors(True)
         table.setEditTriggers(QAbstractItemView.EditTrigger.NoEditTriggers)
         table.setSelectionBehavior(QAbstractItemView.SelectionBehavior.SelectRows)
-        table.horizontalHeader().setSectionResizeMode(QHeaderView.ResizeMode.ResizeToContents)
-        table.horizontalHeader().setStretchLastSection(True)
+        table.horizontalHeader().setMinimumSectionSize(64)
+        table.horizontalHeader().setSectionResizeMode(QHeaderView.ResizeMode.Stretch)
         table.verticalHeader().hide()
         table.verticalHeader().setDefaultSectionSize(27)
         return table
@@ -273,11 +439,12 @@ class ExperimentAdditionalDialog(QDialog):
         self.errors = {}
         self.charts = {}
         self.chart_pages = {}
+        self.chart_groups = []
         self.spatial_panels = []
         self.setWindowTitle('实验分析')
         self.setWindowModality(Qt.WindowModality.WindowModal)
         available = self.screen().availableGeometry()
-        self.resize(min(1160, available.width() - 40), min(790, available.height() - 40))
+        self.resize(min(1280, available.width() - 40), min(900, available.height() - 40))
         self.setMinimumSize(620, 440)
         layout = QVBoxLayout(self)
         layout.setContentsMargins(16, 12, 16, 16)
@@ -301,32 +468,59 @@ class ExperimentAdditionalDialog(QDialog):
 
         self.tabs = QTabWidget()
         self.tabs.setUsesScrollButtons(True)
-        specs = (
-            ('空间分布', 'spatial_inside.png', 'spatial_analysis.png'),
-            ('时域位移', 'time_series.png', None),
-            ('Welch 频域', 'welch.png', None),
-            ('STFT 时频', 'stft.png', None),
-            ('分钟稳定性', 'stability.png', None),
-            ('偏离靶心', 'off_target.png', None),
-            ('前后校准偏差', 'calibration_drift.png', None),
-            ('校准逐点数据', 'calibration_drift.tsv', None),
+        self.summary_panels = tuple(_SummaryPanel() for _ in self.folders)
+        self.overview_page = self.gallery(self.summary_panels, metadata)
+        self.tabs.addTab(self.overview_page, '结果总览')
+        groups = (
+            ('空间与稳定性', (
+                ('注视点空间分布', 'spatial_inside.png', 'spatial_analysis.png',
+                 'X、Y：厘米；颜色：采集时序。默认只显示屏幕内的有效坐标。'),
+                ('逐分钟稳定性', 'stability.png', None,
+                 '距参考中心的中位数、P90（cm）与超过 3 cm 的样本占比（%）。'),
+                ('距靶阈值分布', 'off_target.png', None,
+                 '横轴：距参考中心阈值（cm）；纵轴：超过该阈值的有效距离样本占比（%）。'),
+            )),
+            ('时间与频率', (
+                ('时域位移', 'time_series.png', None,
+                 '横轴：采集时间（分钟）；纵轴：X、Y 位移（cm）；显示 5 秒中位数及 P10–P90。'),
+                ('Welch 功率谱', 'welch.png', None,
+                 '频率：Hz；功率谱密度：cm²/Hz。分别查看 X 与 Y 的频率成分。'),
+                ('STFT 时频图', 'stft.png', None,
+                 '时间：分钟；频率：Hz；颜色：功率谱密度（dB re 1 cm²/Hz）。'),
+            )),
+            ('前后校准', (
+                ('前后校准偏差', 'calibration_drift.png', None,
+                 '单位：cm。前后均使用初始校准参数；前校准误差来自拟合样本。'),
+                ('逐点数据与明细', 'calibration_drift.tsv', None,
+                 '单位：cm；Δ 为后减前；只比较成功配对的同一靶点。'),
+            )),
         )
-        for title, filename, full_figure in specs:
-            panels = tuple(_CalibrationTable() if filename == 'calibration_drift.tsv'
-                           else _PlotPanel(filename, full_figure=full_figure) for _ in self.folders)
-            contents = self.gallery(panels, metadata)
-            self.charts[filename] = panels
-            if full_figure:
-                self.spatial_panels.extend(panels)
-            self.tabs.addTab(contents, title)
-            self.chart_pages[contents] = filename
+        for group_title, specs in groups:
+            group = _ChartGroup()
+            for title, filename, full_figure, description in specs:
+                panels = tuple(_CalibrationTable() if filename == 'calibration_drift.tsv'
+                               else _PlotPanel(filename, full_figure=full_figure) for _ in self.folders)
+                stacked = filename in ('time_series.png', 'welch.png', 'stft.png',
+                                       'calibration_drift.png', 'calibration_drift.tsv')
+                for panel in panels:
+                    if stacked:
+                        panel.setMinimumHeight(520)
+                contents = self.gallery(panels, metadata, stacked=stacked)
+                self.charts[filename] = panels
+                if full_figure:
+                    self.spatial_panels.extend(panels)
+                group.add_chart(title, filename, description, contents)
+                self.chart_pages[contents] = filename
+            group.choice.currentIndexChanged.connect(self.tab_changed)
+            self.chart_groups.append(group)
+            self.tabs.addTab(group, group_title)
         self.replay_panels = tuple(ExperimentPanel(folder, self, comparison=False, record={})
                                    for folder in self.folders)
         for panel in self.replay_panels:
             panel.plot.setParent(self)
             panel.plot.hide()
         self.replay_page = self.gallery(tuple(panel.replay for panel in self.replay_panels), metadata)
-        self.tabs.insertTab(1, self.replay_page, '注视点回放')
+        self.tabs.addTab(self.replay_page, '注视点回放')
         layout.addWidget(self.tabs, 1)
         self.status = _plain_label('', 'Muted')
         self.status.hide()
@@ -354,11 +548,9 @@ class ExperimentAdditionalDialog(QDialog):
         self.tabs.currentChanged.connect(self.tab_changed)
         QTimer.singleShot(0, self.tab_changed)
 
-    def gallery(self, panels, metadata):
-        wrapper = QWidget()
-        row = QHBoxLayout(wrapper)
-        row.setContentsMargins(0, 6, 0, 0)
-        row.setSpacing(12)
+    def gallery(self, panels, metadata, *, stacked=False):
+        wrapper = _ResponsiveGallery(stacked=stacked)
+        row = wrapper.row
         for folder, panel in zip(self.folders, panels):
             column = QVBoxLayout()
             title = _plain_label(_record_title(folder, metadata[folder]), 'CardTitle')
@@ -367,8 +559,11 @@ class ExperimentAdditionalDialog(QDialog):
             column.addWidget(panel, 1)
             row.addLayout(column, 1)
         scroll = QScrollArea()
+        scroll.setFrameShape(QFrame.Shape.NoFrame)
         scroll.setWidgetResizable(True)
+        scroll.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
         scroll.setWidget(wrapper)
+        scroll.viewport().installEventFilter(wrapper)
         return scroll
 
     def change_spatial_range(self, enabled):
@@ -378,7 +573,8 @@ class ExperimentAdditionalDialog(QDialog):
     def tab_changed(self, *_):
         page = self.tabs.currentWidget()
         replay = page == self.replay_page
-        filename = self.chart_pages.get(page)
+        filename = page.current_filename() if isinstance(page, _ChartGroup) else None
+        self.show_outside.setVisible(filename == 'spatial_inside.png')
         self.show_outside.setEnabled(filename == 'spatial_inside.png')
         self.play_all.setVisible(replay and len(self.replay_panels) == 2)
         if not replay:
@@ -399,11 +595,15 @@ class ExperimentAdditionalDialog(QDialog):
         task.progress.connect(self.show_progress)
         task.failed.connect(lambda index, message: self.failure(kind, index, message))
         task.replay_ready.connect(self.load_replay)
+        task.summary_ready.connect(self.load_summary)
         task.finished.connect(lambda: self.finish_analysis(kind, task))
         self.back.setEnabled(False)
         self.show_progress(0, '正在准备注视点回放' if kind == 'replay' else '正在准备分析图表')
         self.progress.show()
         task.start()
+
+    def load_summary(self, index, summary):
+        self.summary_panels[index].set_summary(summary)
 
     def load_replay(self, index, paths):
         panel = self.replay_panels[index]
@@ -439,6 +639,7 @@ class ExperimentAdditionalDialog(QDialog):
             self.replay_panels[index].show_error(message)
         else:
             self.errors[kind].append(f'第 {index + 1} 条记录：{message}')
+            self.summary_panels[index].show_error(message)
 
     def show_errors(self, kind):
         messages = self.errors.get(kind, ())
@@ -479,19 +680,21 @@ class _PersonReportTask(QThread):
     completed = pyqtSignal(list)
     failed = pyqtSignal(str)
 
-    def __init__(self, folders, destination, parent, *, stft_window_s, model_id=None):
+    def __init__(self, folders, destination, parent, *, stft_window_s, model_id=None, include_details=True):
         super().__init__(parent)
         self.folders = tuple(folders)
         self.destination = Path(destination)
         self.stft_window_s = stft_window_s
         self.model_id = model_id
+        self.include_details = include_details
 
     def run(self):
         try:
             from experiment_pdf_report import export_person_reports
 
             reports = export_person_reports(self.folders, self.destination, stft_window_s=self.stft_window_s,
-                                            on_progress=self.progress.emit, model_id=self.model_id)
+                                            on_progress=self.progress.emit, model_id=self.model_id,
+                                            include_details=self.include_details)
             if not reports:
                 raise ValueError('选中的实验没有生成个人报告。')
         except Exception as error:
@@ -503,7 +706,8 @@ class _PersonReportTask(QThread):
 class PersonReportDialog(QDialog):
     """Export personal reports and keep the window open until the worker stops."""
 
-    def __init__(self, folders, destination, parent=None, *, stft_window_s=None, model_id=None):
+    def __init__(self, folders, destination, parent=None, *, stft_window_s=None, model_id=None,
+                 include_details=True):
         super().__init__(parent)
         self.destination = Path(destination)
         self.model_id = model_id
@@ -534,7 +738,7 @@ class PersonReportDialog(QDialog):
         layout.addLayout(actions)
 
         self.task = _PersonReportTask(folders, self.destination, self, stft_window_s=stft_window_s,
-                                     model_id=model_id)
+                                     model_id=model_id, include_details=include_details)
         self.task.progress.connect(self.show_progress)
         self.task.completed.connect(self.show_success)
         self.task.failed.connect(self.show_failure)

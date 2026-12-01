@@ -1,10 +1,11 @@
 """Blue and white styling for the standalone experiment processor and its dialogs."""
 
 from pathlib import Path
+import re
 
 from PyQt6.QtCore import QEvent, QLibraryInfo, QObject, Qt, QTranslator
 from PyQt6.QtGui import QColor, QPalette
-from PyQt6.QtWidgets import QApplication, QDialog, QFileDialog, QHeaderView, QLabel, QTreeView
+from PyQt6.QtWidgets import QApplication, QDialog, QFileDialog, QHeaderView, QLabel, QTreeView, QWidget
 
 from ui_symbols import edition_brand_pixmap, icon
 from window_chrome import install_chrome
@@ -175,6 +176,88 @@ QFileDialog QToolButton:focus { border-color:#5385F6; }
 '''
 
 
+PROCESSOR_STYLE += '''
+/* Desktop workspace reference tokens. */
+QWidget { color:#10304F; font-size:13px; font-family:"Microsoft YaHei UI", "Segoe UI"; }
+QMainWindow, QWidget#ProcessorWorkspace { background:qlineargradient(x1:0,y1:0,x2:1,y2:1,stop:0 #F4F7FB,stop:1 #EDF3FA); }
+QWidget#ProcessorMain, QScrollArea>QWidget>QWidget { background:transparent; }
+QLabel#ProcessorTitle { color:#102D4A; font-size:30px; font-weight:700; }
+QLabel#ProcessorSubtitle, QLabel#Muted { color:#6D85A6; font-size:13px; }
+QLabel#ProcessorHeading, QLabel#SectionTitle, QLabel#CardTitle { color:#102D4A; font-size:16px; font-weight:700; }
+QLabel#WorkspaceFieldLabel, QLabel#WorkspacePageState, QLabel#ProcessorStatDetail { color:#6D85A6; font-size:12px; }
+QWidget#ProcessorSidebar { background:qlineargradient(x1:0,y1:0,x2:.6,y2:1,stop:0 #122D53,stop:1 #0D2242); border:0; border-radius:0; }
+QWidget#WorkspaceBrand { border-bottom:1px solid #294366; background:transparent; }
+QLabel#WorkspaceBrandTitle { color:#FFFFFF; font-family:"Segoe UI"; font-size:14px; font-weight:700; }
+QLabel#WorkspaceBrandSubtitle, QLabel#WorkspaceSidebarFooter { color:#76A6CE; font-size:12px; }
+QLabel#WorkspaceNavGroup { color:#6C93B9; font-size:12px; font-weight:600; }
+QPushButton#ProcessorNav, QPushButton#ProcessorNavActive { min-height:42px; max-height:42px; text-align:left; padding:0 12px; border-radius:10px; font-size:13px; }
+QPushButton#ProcessorNav { background:transparent; border:1px solid transparent; color:#B8CBE2; }
+QPushButton#ProcessorNav:hover:enabled { background:#1D3D68; border-color:#294C79; }
+QPushButton#ProcessorNav:checked, QPushButton#ProcessorNavActive { background:qlineargradient(x1:0,y1:0,x2:1,y2:0,stop:0 #2D79EE,stop:1 #225BCC); border:1px solid #4785F1; color:white; font-weight:700; }
+QPushButton#ProcessorNav:disabled { color:#68829F; }
+QWidget#WorkspaceConnection { background:#1C385F; border:1px solid #35557D; border-radius:11px; }
+QLabel#WorkspaceConnectionText { color:#D4E7F8; font-size:12px; font-weight:600; }
+QWidget#ProcessorCard, QWidget#ProcessorSidebarCard { background:#FFFFFF; border:1px solid #DDE7F5; border-radius:14px; }
+QWidget#ProcessorStats { background:transparent; border:0; }
+QWidget#ProcessorInsetPanel { background:#F0F5FB; border:0; border-radius:10px; }
+QWidget#WorkspaceDivider { background:#DDE7F5; border:0; }
+QWidget#WorkspaceFooter { background:#FFFFFF; border-top:1px solid #DDE7F5; }
+QLabel#WorkspaceBreadcrumb { color:#6D85A6; font-size:13px; }
+QLabel#WorkspaceCurrentPage { color:#10304F; font-size:13px; font-weight:600; }
+QLabel#WorkspaceConnectionBadge { background:#F8FBFE; color:#163E64; border:1px solid #E0E9F5; border-radius:16px; padding:7px 12px; font-size:12px; }
+QPushButton { min-height:38px; border:1px solid #CCDDF7; border-radius:8px; background:#FFFFFF; color:#143C68; font-size:13px; padding:0 13px; font-weight:500; }
+QPushButton[primary="true"] { background:qlineargradient(x1:0,y1:0,x2:1,y2:1,stop:0 #327BF1,stop:1 #2059DA); border-color:#2C69E2; font-weight:600; }
+QPushButton[primary="true"]:disabled { background:#A6C1F5; color:#FFFFFF; border-color:#A6C1F5; }
+QPushButton[quiet="true"] { background:transparent; border-color:transparent; color:#56759B; padding:0 8px; }
+QPushButton#ProcessorStartAction, QPushButton#ProcessorFolderAction { min-height:38px; max-height:40px; font-size:13px; border-radius:8px; padding:0 18px; }
+QWidget#ProcessorResultsActions QPushButton { min-height:32px; max-height:34px; padding:0 10px; }
+QComboBox, QLineEdit, QSpinBox, QDoubleSpinBox { min-height:40px; background:#F8FBFE; border:1px solid #CFDDF2; border-radius:8px; color:#173A5C; }
+QLineEdit { padding:0 12px; }
+QComboBox { padding:0 12px; }
+QComboBox:disabled, QLineEdit:disabled, QSpinBox:disabled, QDoubleSpinBox:disabled { background:#F0F4F9; color:#7088A9; border-color:#DFE8F5; }
+QSpinBox QLineEdit, QDoubleSpinBox QLineEdit, QComboBox QLineEdit { min-height:0; border:0; padding:0; background:transparent; }
+QWidget#WorkspaceField { background:transparent; border:0; }
+QTabBar::tab { padding:16px 12px; margin:0 3px 0 0; border-bottom:2px solid transparent; color:#6782A4; font-size:13px; }
+QTabBar::tab:selected { border-bottom:2px solid #2967FF; color:#245FFF; font-weight:600; }
+QTableWidget, QTreeWidget { background:white; alternate-background-color:#FFFFFF; border:1px solid #DDE7F5; border-radius:10px; selection-background-color:#EDF5FF; selection-color:#123853; gridline-color:#DDE7F5; }
+QHeaderView::section { background:#F2F6FB; border:0; border-bottom:1px solid #DDE7F5; color:#7086A5; padding:10px 12px; font-size:12px; font-weight:400; }
+QTableWidget::item, QTreeWidget::item { border-bottom:1px solid #DFE8F5; padding:8px 10px; }
+QTreeWidget::item:selected { background:#EDF5FF; }
+QCheckBox { min-height:22px; spacing:8px; }
+QCheckBox::indicator { width:18px; height:18px; border:1px solid #C7D5E7; border-radius:5px; background:white; }
+QCheckBox::indicator:checked { border:0; background:transparent; image:url("__WORKSPACE_CHECK__"); }
+QCheckBox::indicator:disabled { background:#E5EBF4; border-color:#D8E1EF; }
+QTreeView::indicator, QTableView::indicator { width:18px; height:18px; border:1px solid #C7D5E7; border-radius:5px; background:white; }
+QTreeView::indicator:checked, QTableView::indicator:checked { border:0; background:transparent; image:url("__WORKSPACE_CHECK__"); }
+QComboBox::drop-down { border:0; width:28px; subcontrol-origin:padding; subcontrol-position:top right; }
+QComboBox::down-arrow { image:url("__WORKSPACE_DOWN__"); width:12px; height:12px; }
+QSpinBox::up-button, QDoubleSpinBox::up-button { subcontrol-origin:border; subcontrol-position:top right; width:20px; border:0; background:transparent; }
+QSpinBox::down-button, QDoubleSpinBox::down-button { subcontrol-origin:border; subcontrol-position:bottom right; width:20px; border:0; background:transparent; }
+QSpinBox::up-arrow, QDoubleSpinBox::up-arrow { image:url("__WORKSPACE_UP__"); width:10px; height:10px; }
+QSpinBox::down-arrow, QDoubleSpinBox::down-arrow { image:url("__WORKSPACE_DOWN__"); width:10px; height:10px; }
+QLabel#ProcessorResultState { color:#16724D; background:#E3F6E9; border-radius:13px; padding:7px 12px; font-size:12px; }
+QLabel#ProcessorResultTitle { color:#173A5C; font-size:18px; }
+QLabel#ProcessorMetricValue[warning="true"] { color:#CB8B21; }
+QLabel#ProcessorStatLabel { font-size:13px; color:#294F78; font-weight:400; }
+QLabel#ProcessorStatValue { font-size:18px; color:#102E4D; font-weight:700; }
+QWidget#ProcessorMetricCell { background:#F8FBFE; border:1px solid #DEE8F5; }
+QLabel#ProcessorMetricValue { color:#153B5B; font-size:25px; font-weight:700; }
+QWidget#WorkspaceAboutHero { background:qlineargradient(x1:0,y1:0,x2:1,y2:1,stop:0 #173C6E,stop:1 #0D2446); border:1px solid #2B5282; border-radius:16px; }
+QLabel#WorkspaceAboutTitle { color:white; font-size:38px; font-weight:700; }
+QLabel#WorkspaceAboutSubtitle { color:white; font-size:32px; }
+QLabel#WorkspaceAboutDescription { color:#B2D6F3; font-size:14px; }
+QLabel#WorkspaceAboutVersion { color:#85D2FF; font-size:12px; font-weight:600; }
+QLabel#WorkspaceAboutValue { color:#102D50; font-size:14px; font-weight:700; }
+QLabel#WorkspaceAboutBadge { background:#214A7C; border:1px solid #3A6290; border-radius:7px; color:#CDEBFF; padding:10px 12px; }
+'''
+
+PROCESSOR_STYLE = PROCESSOR_STYLE.replace('__WORKSPACE_CHECK__',
+    (Path(__file__).resolve().parent / 'assets' / 'workspace-check.svg').as_posix())
+for _direction in ('down','up'):
+    PROCESSOR_STYLE=PROCESSOR_STYLE.replace('__WORKSPACE_'+_direction.upper()+'__',
+        (Path(__file__).resolve().parent/'assets'/('workspace-'+_direction+'.svg')).as_posix())
+
+
 def style_processor_titlebar(window):
     """Restyle the existing draggable caption without changing its controls."""
     bar = getattr(window, '_app_titlebar', None)
@@ -197,6 +280,36 @@ def style_processor_titlebar(window):
                             else icon('eye', color='#245BFF', size=28).pixmap(28, 28))
 
 
+def _scaled_font_rules(style, size):
+    ratio=size/13.0
+    def block(match):
+        selector, rules=match.group(1),match.group(2)
+        # The logo lockup stays a stable graphic while application text scales.
+        if any(name in selector for name in ('WorkspaceBrandTitle','WorkspaceBrandSubtitle','WorkspaceSidebarFooter')):
+            return match.group(0)
+        rules=re.sub(r'(font-size\s*:\s*)([0-9.]+)(px)',
+            lambda item:item.group(1)+str(max(9,round(float(item.group(2))*ratio)))+item.group(3),rules)
+        return selector+'{'+rules+'}'
+    if '{' not in style:
+        return re.sub(r'(font-size\s*:\s*)([0-9.]+)(px)',
+            lambda item:item.group(1)+str(max(9,round(float(item.group(2))*ratio)))+item.group(3),style)
+    return re.sub(r'([^{}]+)\{([^{}]*)\}',block,style)
+
+
+def apply_processor_font_size(window, size=13):
+    """Scale from the original rules every time, so repeated edits never compound."""
+    size=max(11,min(18,int(size)))
+    window.setStyleSheet(_scaled_font_rules(PROCESSOR_STYLE,size))
+    for widget in window.findChildren(QWidget):
+        style=widget.styleSheet()
+        if 'font-size' in style:
+            original=getattr(widget,'_processor_original_font_rules',style)
+            widget._processor_original_font_rules=original
+            widget.setStyleSheet(_scaled_font_rules(original,size))
+    if hasattr(window,'connection_badge'):
+        window.connection_badge.setFixedHeight(max(34,round(34*size/13)))
+
+
 class _ProcessorDialogTheme(QObject):
     def eventFilter(self, widget, event):
         if event.type() == QEvent.Type.Show and isinstance(widget, QDialog):
@@ -204,6 +317,12 @@ class _ProcessorDialogTheme(QObject):
             while ancestor is not None:
                 if ancestor is self.parent():
                     style_processor_titlebar(widget)
+                    size=getattr(ancestor,'ui_font_size',13)
+                    for label in widget.findChildren(QLabel):
+                        if 'font-size' in label.styleSheet():
+                            original=getattr(label,'_processor_original_font_rules',label.styleSheet())
+                            label._processor_original_font_rules=original
+                            label.setStyleSheet(_scaled_font_rules(original,size))
                     break
                 ancestor = ancestor.parentWidget()
         return False

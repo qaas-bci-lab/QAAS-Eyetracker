@@ -47,9 +47,10 @@ class MainActivity : Activity() {
     private var uploadingRecords = false
     private lateinit var transfer: CaptureTransferClient
     private var uploadDialog: CaptureUploadDialog? = null
+    private var homeDashboard: CaptureDashboard? = null
     private var destroying = false
     private class InvalidForm : RuntimeException()
-    private data class Panel(val dialog: Dialog, val body: LinearLayout, val footer: LinearLayout)
+    private data class Panel(val dialog: Dialog, val body: LinearLayout, val footer: LinearLayout, val toolbar: LinearLayout)
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -58,7 +59,7 @@ class MainActivity : Activity() {
         window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
         host = AppController(this)
         transfer = CaptureTransferClient(this)
-        transfer.start { snapshot -> uploadDialog?.update(snapshot) }
+        transfer.start { snapshot -> uploadDialog?.update(snapshot);homeDashboard?.updateTransfer(snapshot) }
         repository = CaptureRepository(this)
         safe { state = repository.load(); showHome() }
         if (!::state.isInitialized) {
@@ -85,11 +86,8 @@ class MainActivity : Activity() {
         contentDescription = key
         if (numeric) inputType = InputType.TYPE_CLASS_NUMBER or InputType.TYPE_NUMBER_FLAG_DECIMAL
     }
-    private fun select(values: List<String>, key: String, position: Int = 0) = Spinner(this).apply {
-        contentDescription = key; minimumHeight = dp(48)
-        adapter = ArrayAdapter(this@MainActivity, android.R.layout.simple_spinner_dropdown_item, values)
-        background = NativeStyle.shape(this@MainActivity, Color.rgb(247, 250, 255), 10)
-        setSelection(position.coerceIn(0, (values.size-1).coerceAtLeast(0)), false)
+    private fun select(values: List<String>, key: String, position: Int = 0) = NativeStyle.spinner(this,values,position).apply {
+        contentDescription = key
     }
     private fun field(parent: LinearLayout, caption: String, view: View) {
         if(view.id == View.NO_ID)view.id=View.generateViewId()
@@ -120,23 +118,33 @@ class MainActivity : Activity() {
     }
     private fun panel(title: String, widthDp: Int = 860, heightDp: Int = 680, dismissed: (() -> Unit)? = null): Panel {
         val dialog=Dialog(this).apply { requestWindowFeature(Window.FEATURE_NO_TITLE) }
-        val card=column(24).apply { background=NativeStyle.shape(this@MainActivity) }
-        val header=row();header.addView(label(title,22f,true),lp(0,48,1f))
-        header.addView(NativeStyle.closeButton(this){dialog.dismiss()},lp(48,48))
-        card.addView(header);gap(card,16)
-        val body=column();val scroll=ScrollView(this).apply { addView(body,ViewGroup.LayoutParams(-1,-2)) }
-        card.addView(scroll,lp(-1,0,1f));gap(card,16)
-        val footer=row().apply { gravity=Gravity.END }
-        footer.addView(button("取消","action.cancel"){dialog.dismiss()},lp(104,48));card.addView(footer,lp())
+        val card=column().apply { background=NativeStyle.shape(this@MainActivity,Color.WHITE,16);clipToOutline=true }
+        val header=row().apply{setPadding(dp(22),dp(10),dp(22),dp(10))}
+        val heading=column();heading.addView(label(title,22f,true))
+        val subtitle=when(title){"历史记录"->"查看、导出已完成的实验与测试记录";"设置"->"采集设备、屏幕参数与数据导出";else->""}
+        if(subtitle.isNotEmpty()){gap(heading,4);heading.addView(label(subtitle,11f).apply{setTextColor(NativeStyle.muted)})}
+        header.addView(heading,lp(0,-2,1f));header.addView(NativeStyle.closeButton(this){dialog.dismiss()},lp(36,36))
+        card.addView(header,lp(-1,72));card.addView(NativeStyle.divider(this))
+        val content=column().apply{setPadding(dp(22),dp(16),dp(10),dp(12))}
+        val toolbar=column().apply{setPadding(0,0,dp(12),0)};content.addView(toolbar)
+        val body=column();val scroll=NativeStyle.scroll(this,body)
+        content.addView(scroll,lp(-1,0,1f));card.addView(content,lp(-1,0,1f));card.addView(NativeStyle.divider(this))
+        val footer=row().apply { gravity=Gravity.END;setPadding(dp(22),dp(12),dp(22),dp(12));setBackgroundColor(Color.rgb(248,251,255)) }
+        footer.addView(button("取消","action.cancel"){dialog.dismiss()},lp(80,38));card.addView(footer,lp(-1,62))
         dialog.setContentView(card);dialogs.add(dialog)
         dialog.setOnDismissListener { dialogs.remove(dialog);dismissed?.invoke() }
         dialog.show();dialog.window?.setBackgroundDrawableResource(android.R.color.transparent)
         dialog.window?.setSoftInputMode(WindowManager.LayoutParams.SOFT_INPUT_ADJUST_RESIZE)
-        dialog.window?.setLayout(minOf(resources.displayMetrics.widthPixels-dp(2*NativeStyle.screenGutter(this)),dp(widthDp)), minOf(dp(heightDp),(resources.displayMetrics.heightPixels-dp(64)).coerceAtLeast(dp(240))))
-        return Panel(dialog,body,footer)
+        dialog.window?.setDimAmount(.58f)
+        val display=resources.displayMetrics
+        val referenceTablet=resources.configuration.screenWidthDp>=900
+        val width=if(referenceTablet && title=="历史记录")(display.widthPixels*.84f).toInt() else if(referenceTablet && title=="设置")(display.widthPixels*.76f).toInt() else minOf(display.widthPixels-dp(2*NativeStyle.screenGutter(this)),dp(widthDp))
+        val height=if(referenceTablet && title in listOf("历史记录","设置"))(display.heightPixels*.86f).toInt() else dp(heightDp)
+        dialog.window?.setLayout(width,minOf(height,(display.heightPixels-dp(48)).coerceAtLeast(dp(240))))
+        return Panel(dialog,body,footer,toolbar)
     }
     private fun action(panel: Panel, caption: String, key: String, primary: Boolean = false, handler: () -> Unit) {
-        space(panel.footer);panel.footer.addView(button(caption,key,primary,handler),lp(116,48))
+        space(panel.footer);panel.footer.addView(button(caption,key,primary,handler),lp(if(caption.length>4)132 else 96,38))
     }
     private fun invalid(field: EditText, message: String): Nothing { field.error=message;field.requestFocus();throw InvalidForm() }
     private fun number(field: EditText, minimum: Double, maximum: Double): Double {
@@ -144,47 +152,39 @@ class MainActivity : Activity() {
         if(value==null || !value.isFinite() || value<minimum || value>maximum)invalid(field,"请输入 $minimum 至 $maximum 的有效数字")
         return value
     }
-    private fun section(body:LinearLayout,title:String){gap(body,16);body.addView(label(title,19f,true),lp(-1,36))}
+    private fun section(body:LinearLayout,title:String){
+        if(body.childCount>0){gap(body,12);body.addView(NativeStyle.divider(this));gap(body,8)}
+        val heading=row()
+        val symbol=when(title){"相机"->"camera";"屏幕参数"->"screen";"数据与导出"->"storage";"开始方式"->"play";else->"network"}
+        heading.addView(NativeStyle.icon(this,symbol,18),lp(18,18));space(heading,8)
+        heading.addView(label(title,17f,true),lp(-2,26))
+        if(title=="开始方式"){
+            space(heading,12);heading.addView(label("校准后开始录制",13f).apply{setTextColor(NativeStyle.muted)},lp(-2,26))
+        }
+        body.addView(heading,lp(-1,26));gap(body,4)
+    }
 
     private fun showHome() {
         window.decorView.systemUiVisibility=View.SYSTEM_UI_FLAG_LIGHT_STATUS_BAR
-        val outer=FrameLayout(this).apply {
-            setBackgroundColor(NativeStyle.background);fitsSystemWindows=true
-            val inset=dp(NativeStyle.screenGutter(this@MainActivity));setPadding(inset,dp(32),inset,dp(32))
-        }
-        val page=column()
-        val header=row()
-        val logo=ImageView(this).apply { contentDescription="QAAS Eyetracker";scaleType=ImageView.ScaleType.FIT_CENTER;assets.open("logo_r2.png").use{setImageBitmap(BitmapFactory.decodeStream(it))} }
-        header.addView(logo,lp(270,48));header.addView(View(this),lp(0,1,1f))
-        header.addView(button("历史记录","home.history"){showHistory()},lp(120,48));space(header)
-        header.addView(button("数据上传","home.upload"){showUpload()},lp(120,48));space(header)
-        header.addView(button("设置","home.settings"){showSettings()},lp(96,48));page.addView(header,lp(-1,56));gap(page,32)
-        val work=row().apply{gravity=Gravity.TOP};val nav=column()
-        listOf("experiment" to "实验","test" to "测试").forEach{(mode,caption)->
-            nav.addView(button(caption,"nav.$mode",state.mode==mode){commit{state.mode=mode};showHome()},lp(-1,52));gap(nav)
-        }
-        work.addView(nav,lp(120,-1));space(work,24)
-        val center=FrameLayout(this);val card=column(32).apply{background=NativeStyle.shape(this@MainActivity)}
-        card.addView(label(if(state.mode=="test")"测试" else "实验",23f,true),lp(-1,36));gap(card,24)
-        card.addView(label("人员",16f,true),lp(-1,30));val people=state.people.toList()
-        val persons=select(listOf("请选择人员")+people.map{if(it.name.isBlank())it.id else "${it.name}  ${it.id}"},"home.participant",people.indexOfFirst{it.id==state.selectedParticipantId}+1)
-        persons.onItemSelectedListener=listener{position->val id=people.getOrNull(position-1)?.id ?: "";if(id!=state.selectedParticipantId)commit{state.selectedParticipantId=id}}
-        val personRow=row();personRow.addView(persons,lp(0,52,1f));space(personRow)
-        personRow.addView(button("新增","home.add-person"){editPerson()},lp(88,52));space(personRow)
-        personRow.addView(button("管理","home.people"){managePeople()},lp(88,52));card.addView(personRow);gap(card,24)
-        card.addView(label("方案",16f,true),lp(-1,30));val schemes=state.schemesForMode().toList()
-        val chosen=state.schemeForMode();val plans=select(schemes.map{it.displayName(state.mode)},"home.scheme",schemes.indexOfFirst{it.id==chosen.id})
-        plans.onItemSelectedListener=listener{position->schemes.getOrNull(position)?.let{if(it.id!=state.selectedSchemeIds[state.mode])commit{state.selectedSchemeIds[state.mode]=it.id}}}
-        val schemeRow=row();schemeRow.addView(plans,lp(0,52,1f));space(schemeRow)
-        schemeRow.addView(button("编辑","home.edit-scheme"){editScheme(state.schemeForMode())},lp(88,52));space(schemeRow)
-        schemeRow.addView(button("管理","home.schemes"){manageSchemes()},lp(88,52));card.addView(schemeRow);gap(card,32)
-        card.addView(button(if(state.mode=="test")"开始测试" else "开始实验","home.start",true){begin()},lp(-1,56))
-        val scroll=ScrollView(this).apply{addView(card,ViewGroup.LayoutParams(-1,-2))}
-        center.addView(scroll,FrameLayout.LayoutParams(-1,-2,Gravity.TOP))
-        work.addView(center,lp(0,-1,1f));page.addView(work,lp(-1,0,1f))
-        val width=minOf(dp(1120),resources.displayMetrics.widthPixels-dp(2*NativeStyle.screenGutter(this)))
-        outer.addView(page,FrameLayout.LayoutParams(width,-1,Gravity.TOP or Gravity.CENTER_HORIZONTAL))
-        setContentView(outer)
+        val dashboard=CaptureDashboard(this,state,{key->safe{
+            when(key){
+                "home.history"->showHistory()
+                "home.upload"->showUpload()
+                "home.settings"->showSettings()
+                "nav.experiment","nav.test"->{commit{state.mode=key.substringAfter('.')};showHome()}
+                "home.add-person"->editPerson()
+                "home.people"->managePeople()
+                "home.edit-scheme"->editScheme(state.schemeForMode())
+                "home.schemes"->manageSchemes()
+                "home.start"->begin()
+            }
+        }},{id->safe{if(id!=state.selectedParticipantId)commit{state.selectedParticipantId=id}}},
+            {id->safe{if(id!=state.selectedSchemeIds[state.mode])commit{state.selectedSchemeIds[state.mode]=id}}})
+        homeDashboard=dashboard;setContentView(dashboard)
+        dashboard.updateTransfer(transfer.currentSnapshot)
+        if(checkSelfPermission(Manifest.permission.CAMERA)==PackageManager.PERMISSION_GRANTED)
+            host.listCameras{result->ui{if(homeDashboard===dashboard)dashboard.updateCameras(result.getOrDefault(emptyList()))}}
+        else dashboard.updateCameras(emptyList())
     }
     private fun listener(action:(Int)->Unit)=object:AdapterView.OnItemSelectedListener{
         override fun onNothingSelected(parent:AdapterView<*>?){}
@@ -385,29 +385,45 @@ class MainActivity : Activity() {
                 cameraBusy=false;if(result.isFailure)showError(result.exceptionOrNull()!!);showHome()
             }}
         }
-        val form=panel("设置"){
+        val form=panel("设置",920,760){
             dismissed=true;host.bindPreview(null)
             if(opened && experiment==null && !destroying){cameraBusy=true;closePreview()}
         }
         section(form.body,"相机")
-        val status=label("",16f).apply{contentDescription="settings.camera-status";visibility=View.GONE};form.body.addView(status)
-        fun cameraStatus(value:String){status.text=value;status.visibility=if(value.isBlank())View.GONE else View.VISIBLE}
-        val slots=row();val cameraSlot=column();val fpsSlot=column();slots.addView(cameraSlot,lp(0,-2,3f));space(slots);slots.addView(fpsSlot,lp(0,-2,1f));form.body.addView(slots);gap(form.body)
+        val status=label("正在检测相机",13f).apply{contentDescription="settings.camera-status";setTextColor(NativeStyle.muted)}
+        val statusDot=View(this).apply{
+            background=android.graphics.drawable.GradientDrawable().apply{shape=android.graphics.drawable.GradientDrawable.OVAL;setColor(Color.rgb(35,174,139))}
+            visibility=View.GONE;importantForAccessibility=View.IMPORTANT_FOR_ACCESSIBILITY_NO
+        }
+        fun cameraStatus(value:String,healthy:Boolean=false){
+            status.text=value;status.visibility=if(value.isBlank())View.GONE else View.VISIBLE
+            statusDot.visibility=if(healthy && value.isNotBlank())View.VISIBLE else View.GONE
+        }
+        val slots=row();val cameraSlot=column();val fpsSlot=column()
+        val cameraColumn=column().apply{addView(label("采集设备",13f).apply{setTextColor(NativeStyle.muted)},lp(-1,20));addView(cameraSlot)}
+        val fpsColumn=column().apply{addView(label("采样率",13f).apply{setTextColor(NativeStyle.muted)},lp(-1,20));addView(fpsSlot)}
+        slots.addView(cameraColumn,lp(0,-2,2f));space(slots,12);slots.addView(fpsColumn,lp(0,-2,1f));form.body.addView(slots);gap(form.body,12)
         var options:List<CameraOption> = emptyList();var chosen=0;var selectedRate=draft.cameraFps;var rateSelector:Spinner?=null;var cameraSelector:Spinner?=null
         var activeCamera:Pair<String,Int>?=null
-        val preview=TextureView(this).apply{contentDescription="settings.camera-preview";visibility=View.GONE};form.body.addView(preview,lp(-1,200));gap(form.body)
+        val preview=TextureView(this).apply{contentDescription="settings.camera-preview";visibility=View.GONE;isOpaque=false}
+        val previewFrame=FrameLayout(this).apply{
+            background=NativeStyle.shape(this@MainActivity,Color.rgb(15,28,48),10).apply{setStroke(0,Color.TRANSPARENT)}
+            outlineProvider=android.view.ViewOutlineProvider.BACKGROUND;clipToOutline=true
+            addView(preview,FrameLayout.LayoutParams(-1,-1))
+        }
+        form.body.addView(previewFrame,lp(-1,188));gap(form.body,6)
         fun openPreview(){
             if(dismissed || switching || discovering)return
             val option=options.getOrNull(chosen) ?: return
             val requested=option.id to selectedRate
-            if(activeCamera==requested){cameraStatus("");return}
+            if(activeCamera==requested){cameraStatus("相机预览已连接",true);return}
             switching=true;opened=true;preview.visibility=View.VISIBLE;host.bindPreview(preview);cameraStatus("正在连接相机")
             host.applyCamera(requested.first,requested.second){result->ui{
                 switching=false
                 if(dismissed)closePreview() else{
                     result.fold(onSuccess={
                         activeCamera=requested;draft.cameraId=requested.first;draft.cameraFps=requested.second
-                        host.setPreviewTransform(0,false,true);cameraStatus("")
+                        host.setPreviewTransform(0,false,true);cameraStatus("相机预览已连接",true)
                     },onFailure={activeCamera=null;preview.visibility=View.GONE;cameraStatus(it.message ?: "打开失败")})
                     val latest=options.getOrNull(chosen)?.id to selectedRate
                     if(latest!=requested)openPreview()
@@ -420,7 +436,7 @@ class MainActivity : Activity() {
             val initial=values.indexOf(selectedRate).takeIf{it>=0} ?: values.indexOf(30).coerceAtLeast(0)
             selectedRate=values[initial]
             val selector=select(values.map{"$it Hz"},"settings.fps",initial);rateSelector=selector
-            fpsSlot.addView(selector,lp(-1,48))
+            fpsSlot.addView(selector,lp(-1,38))
             selector.onItemSelectedListener=listener{position->
                 if(rateSelector===selector && values.getOrNull(position)!=null && selectedRate!=values[position]){
                     selectedRate=values[position];openPreview()
@@ -431,7 +447,7 @@ class MainActivity : Activity() {
             if(dismissed || discovering || switching)return
             cameraPermission{
                 if(!dismissed && !discovering && !switching){
-                    discovering=true
+                    discovering=true;cameraStatus("正在检测相机")
                     host.listCameras{result->ui{
                         discovering=false
                         if(!dismissed)result.fold(onSuccess={values->
@@ -441,7 +457,7 @@ class MainActivity : Activity() {
                             } else{
                                 val initial=values.indexOfFirst{it.id==draft.cameraId}.coerceAtLeast(0)
                                 val cameras=select(values.map{it.label},"settings.camera",initial);cameraSelector=cameras
-                                cameraSlot.addView(cameras,lp(-1,48));rates(initial)
+                                cameraSlot.addView(cameras,lp(-1,38));rates(initial)
                                 cameras.onItemSelectedListener=listener{position->if(cameraSelector===cameras && position!=chosen && position in options.indices){rates(position);openPreview()}}
                                 openPreview()
                             }
@@ -450,26 +466,43 @@ class MainActivity : Activity() {
                 }
             }
         }
-        val controls=row().apply{gravity=Gravity.END}
-        controls.addView(button("重新检测","settings.find-camera"){discoverCameras()},lp(128,48));form.body.addView(controls)
+        val controls=row()
+        controls.addView(statusDot,lp(6,6));space(controls,6);controls.addView(status,lp(0,32,1f));space(controls,12)
+        controls.addView(button("重新检测","settings.find-camera"){discoverCameras()}.apply{
+            NativeStyle.decorateButton(this,"refresh","outline");textSize=13f
+        },lp(116,32));form.body.addView(controls)
         section(form.body,"屏幕参数")
+        fun screenPair(captionA:String,a:View,captionB:String,b:View){
+            val line=row();val left=column();val right=column()
+            if(a.id==View.NO_ID)a.id=View.generateViewId();if(b.id==View.NO_ID)b.id=View.generateViewId()
+            left.addView(label(captionA,13f).apply{setTextColor(NativeStyle.muted);labelFor=a.id},lp(-1,20));left.addView(a,lp(-1,38))
+            right.addView(label(captionB,13f).apply{setTextColor(NativeStyle.muted);labelFor=b.id},lp(-1,20));right.addView(b,lp(-1,38))
+            line.addView(left,lp(0,-2,2f));space(line,12);line.addView(right,lp(0,-2,1f))
+            form.body.addView(line);gap(form.body,8)
+        }
         val widthMm=input(draft.screenWidthMm.toString(),"settings.width-mm",true)
         val heightMm=input(draft.screenHeightMm.toString(),"settings.height-mm",true)
-        fieldPair(form.body,"屏幕宽度（毫米）",widthMm,"屏幕高度（毫米）",heightMm)
+        screenPair("屏幕宽度（毫米）",widthMm,"屏幕高度（毫米）",heightMm)
         val widthPx=input(draft.screenWidthPx.toString(),"settings.width-px",true)
         val heightPx=input(draft.screenHeightPx.toString(),"settings.height-px",true)
-        fieldPair(form.body,"分辨率宽度（像素）",widthPx,"分辨率高度（像素）",heightPx)
-        form.body.addView(button("使用当前分辨率","settings.current-resolution"){val metrics=android.util.DisplayMetrics();windowManager.defaultDisplay.getRealMetrics(metrics);widthPx.setText(metrics.widthPixels.toString());heightPx.setText(metrics.heightPixels.toString())},lp(-1,48))
+        screenPair("分辨率宽度（像素）",widthPx,"分辨率高度（像素）",heightPx)
+        form.body.addView(button("使用当前分辨率","settings.current-resolution"){
+            val metrics=android.util.DisplayMetrics();windowManager.defaultDisplay.getRealMetrics(metrics)
+            widthPx.setText(metrics.widthPixels.toString());heightPx.setText(metrics.heightPixels.toString())
+        }.apply{NativeStyle.decorateButton(this,"screen","soft")},lp(-1,40))
         section(form.body,"数据与导出")
-        form.body.addView(label("采集数据目录",16f,true));gap(form.body,8)
-        form.body.addView(label(File(getExternalFilesDir(null) ?: filesDir,"QAAS-Eyetracker").absolutePath,16f).apply{setTextIsSelectable(true)});gap(form.body)
-        form.body.addView(label("ZIP 导出目录",16f,true));gap(form.body,8)
-        val folder=label(exportFolderLabel(draft.storageRoot),16f).apply{setTextIsSelectable(true)};form.body.addView(folder);gap(form.body)
-        form.body.addView(button("选择导出目录","settings.choose-folder"){pickFolder(draft.storageRoot){uri->if(!dismissed){draft.storageRoot=uri;folder.text=exportFolderLabel(uri)}}},lp(-1,48))
+        form.body.addView(label("采集数据目录",13f).apply{setTextColor(NativeStyle.muted)},lp(-1,20))
+        form.body.addView(label(File(getExternalFilesDir(null) ?: filesDir,"QAAS-Eyetracker").absolutePath,14f,true).apply{setTextIsSelectable(true)},lp(-1,-2));gap(form.body,12)
+        form.body.addView(label("ZIP 导出目录",13f).apply{setTextColor(NativeStyle.muted)},lp(-1,20))
+        val folder=label(exportFolderLabel(draft.storageRoot),14f).apply{setTextIsSelectable(true)};form.body.addView(folder);gap(form.body,12)
+        form.body.addView(button("选择导出目录","settings.choose-folder"){
+            pickFolder(draft.storageRoot){uri->if(!dismissed){draft.storageRoot=uri;folder.text=exportFolderLabel(uri)}}
+        }.apply{NativeStyle.decorateButton(this,"folder","soft")},lp(-1,40))
         section(form.body,"开始方式")
-        val start=select(listOf("点击开始按钮","触摸任意位置（含鼠标）"),"settings.start-mode",if(draft.startControl=="touch")1 else 0);field(form.body,"校准后开始录制",start)
+        val start=select(listOf("点击开始按钮","触摸任意位置（含鼠标）"),"settings.start-mode",if(draft.startControl=="touch")1 else 0)
+        form.body.addView(label("开始方式",13f).apply{setTextColor(NativeStyle.muted)},lp(-1,20));form.body.addView(start,lp(-1,38))
         section(form.body,"同步标记")
-        val lsl=CheckBox(this).apply{text="启用局域网 LSL 标记";textSize=16f;minHeight=dp(48);buttonTintList=ColorStateList.valueOf(NativeStyle.blue);contentDescription="settings.lsl";isChecked=draft.lslEnabled};form.body.addView(lsl)
+        val lsl=CheckBox(this).apply{text="启用局域网 LSL 标记";textSize=15f;minHeight=dp(38);setTextColor(NativeStyle.ink);buttonTintList=ColorStateList.valueOf(NativeStyle.blue);contentDescription="settings.lsl";isChecked=draft.lslEnabled};form.body.addView(lsl)
         form.footer.addView(button("恢复默认","settings.reset-defaults"){
             if(switching || discovering){toast("相机连接中，请稍候");throw InvalidForm()}
             val confirmation=AlertDialog.Builder(this).setTitle("恢复默认设置？")
@@ -488,7 +521,7 @@ class MainActivity : Activity() {
                 }}.create()
             dialogs.add(confirmation);confirmation.setOnDismissListener{dialogs.remove(confirmation)};confirmation.show()
             confirmation.getButton(AlertDialog.BUTTON_POSITIVE).contentDescription="settings.reset-confirm"
-        },0,lp(128,48))
+        }.apply{NativeStyle.decorateButton(this,"refresh","outline")},0,lp(112,38))
         form.footer.addView(View(this),1,lp(0,1,1f))
         action(form,"保存","settings.save",true){
             if(switching || discovering){toast("相机连接中，请稍候");throw InvalidForm()}
@@ -501,6 +534,7 @@ class MainActivity : Activity() {
             commit{state.settings=draft}
             form.dialog.dismiss();showHome()
         }
+        (form.footer.getChildAt(form.footer.childCount-1) as? Button)?.let{NativeStyle.decorateButton(it,"check","primary")}
         form.body.post{discoverCameras()}
     }
     private fun cameraPermission(action:()->Unit){
@@ -550,7 +584,7 @@ class MainActivity : Activity() {
                 if(destroying || isDestroyed || isFinishing)host.release() else ui{experiment?.dispose();experiment=null;showHome();if(message.isNotBlank())toast(message)}
             }
             try{quietMode.enter()}catch(cause:Exception){restoreQuietMode();throw cause}
-            experiment=view;setContentView(view)
+            experiment=view;homeDashboard=null;setContentView(view)
             window.decorView.systemUiVisibility=View.SYSTEM_UI_FLAG_IMMERSIVE_STICKY or View.SYSTEM_UI_FLAG_FULLSCREEN or View.SYSTEM_UI_FLAG_HIDE_NAVIGATION or View.SYSTEM_UI_FLAG_LAYOUT_FULLSCREEN or View.SYSTEM_UI_FLAG_LAYOUT_HIDE_NAVIGATION
             view.post{if(experiment===view)safe{view.begin()}}
         }
@@ -566,59 +600,143 @@ class MainActivity : Activity() {
         },onFailure={showError(it)}) } }
     }
     private fun showHistory(){
-        val form=panel("历史记录",1000);val status=label("正在读取记录…");form.body.addView(status)
-        var destination:TextView?=null
+        val form=panel("历史记录",1200,760)
+        form.dialog.window?.setSoftInputMode(WindowManager.LayoutParams.SOFT_INPUT_ADJUST_RESIZE or WindowManager.LayoutParams.SOFT_INPUT_STATE_ALWAYS_HIDDEN)
+        val status=label("正在读取记录…");form.body.addView(status)
+        val search=input("","history.search").apply{
+            hint="搜索编号、姓名、日期或状态"
+            inputType=InputType.TYPE_CLASS_TEXT
+            imeOptions=android.view.inputmethod.EditorInfo.IME_ACTION_SEARCH
+            setCompoundDrawablesRelative(NativeLineIcon("search",NativeStyle.muted).apply{setBounds(0,0,dp(16),dp(16))},null,null,null)
+            compoundDrawablePadding=dp(8)
+            isEnabled=false
+        }
+        val type=select(listOf("全部","实验","测试"),"history.filter").apply{isEnabled=false}
+        val count=label("正在读取…",13f).apply{
+            contentDescription="history.results-count";setTextColor(NativeStyle.muted)
+            gravity=Gravity.END or Gravity.CENTER_VERTICAL;setSingleLine(true)
+        }
+        val searchRow=row();searchRow.addView(search,lp(0,48,1f));space(searchRow,12)
+        searchRow.addView(type,lp(132,48));space(searchRow,12);searchRow.addView(count,lp(108,48))
+        form.toolbar.addView(searchRow);gap(form.toolbar,12)
+        val destination=label(exportFolderLabel(state.settings.storageRoot),14f,true).apply{
+            setSingleLine(true);ellipsize=android.text.TextUtils.TruncateAt.MIDDLE
+            tooltipText=text;setTextColor(Color.rgb(51,82,122))
+            contentDescription="ZIP 导出目录：$text"
+        }
         fun chooseDestination(afterSelection:((String)->Unit)?=null){
             pickFolder(state.settings.storageRoot){uri->
                 commit{state.settings.storageRoot=uri}
-                destination?.text=exportFolderLabel(uri)
+                destination.text=exportFolderLabel(uri);destination.tooltipText=destination.text
+                destination.contentDescription="ZIP 导出目录：${destination.text}"
                 if(form.dialog.isShowing)afterSelection?.invoke(uri)
             }
         }
-        io.execute{val result=runCatching{host.history()};ui{if(form.dialog.isShowing)result.fold(onSuccess={records->
+        val location=row().apply{
+            setPadding(dp(14),dp(9),dp(14),dp(9))
+            background=NativeStyle.shape(this@MainActivity,Color.rgb(240,245,251),10).apply{setStroke(0,Color.TRANSPARENT)}
+        }
+        val locationText=column()
+        locationText.addView(label("ZIP 导出目录",12f).apply{setTextColor(NativeStyle.muted)},lp(-1,20))
+        locationText.addView(destination,lp(-1,24))
+        location.addView(locationText,lp(0,-2,1f));space(location)
+        location.addView(button("选择目录","history.choose-export-folder"){chooseDestination()}.apply{
+            NativeStyle.decorateButton(this,"folder","outline")
+        },lp(120,48))
+        form.toolbar.addView(location);gap(form.toolbar,16)
+        fun divider(parent:LinearLayout){
+            parent.addView(View(this).apply{
+                setBackgroundColor(Color.rgb(220,231,245));importantForAccessibility=View.IMPORTANT_FOR_ACCESSIBILITY_NO
+            },lp(-1,1))
+        }
+        var groups:List<CaptureHistoryGroup> = emptyList()
+        var loaded=false
+        fun render(){
+            if(!loaded || !form.dialog.isShowing)return
+            val mode=when(type.selectedItemPosition){1->"experiment";2->"test";else->""}
+            val terms=search.text.toString().trim().split(Regex("\\s+")).filter{it.isNotBlank()}
+            val visible=groups.filter{group->
+                val searchable=group.records.joinToString(" "){record->
+                    listOf(record.participantId,record.participantName,record.startedAt,
+                        HistoryGrouping.status(record),if(record.mode=="experiment")"实验" else "测试",
+                        record.number.toString()).joinToString(" ")
+                }
+                (mode.isEmpty() || group.first.mode==mode) && terms.all{searchable.contains(it,ignoreCase=true)}
+            }
+            count.text="${visible.size} / ${groups.size} 次记录"
             form.body.removeAllViews()
-            val location=row();val locationText=column()
-            locationText.addView(label("ZIP 导出目录",16f,true));gap(locationText,6)
-            destination=label(exportFolderLabel(state.settings.storageRoot),16f).apply{setTextIsSelectable(true)}
-            locationText.addView(destination)
-            location.addView(locationText,lp(0,-2,1f));space(location)
-            location.addView(button("选择目录","history.choose-export-folder"){chooseDestination()},lp(120,48))
-            form.body.addView(location);gap(form.body,20)
-            if(records.isEmpty())form.body.addView(label("暂无采集记录。"))
-            HistoryGrouping.group(records).forEach{group->
+            (form.body.parent as? ScrollView)?.scrollTo(0,0)
+            if(visible.isEmpty())form.body.addView(label(if(groups.isEmpty())"暂无采集记录。" else "没有匹配的记录，请更换关键词或筛选类型。"))
+            visible.forEach{group->
                 val record=group.first
-                val item=column(12).apply{background=NativeStyle.shape(this@MainActivity,NativeStyle.lightBlue)}
+                val item=column(14).apply{
+                    background=NativeStyle.shape(this@MainActivity,Color.rgb(248,251,255),10).apply{
+                        setStroke(dp(1),Color.rgb(204,220,243))
+                    }
+                }
                 val person=if(record.participantName.isBlank())record.participantId else "${record.participantName}  ${record.participantId}"
-                val title=when {
-                    group.groupedExperiment->"实验 · 现有 ${group.observedSegments} / ${group.expectedSegments} 段${if(group.observedSegments<group.expectedSegments)"（未齐）" else ""}"
-                    record.mode=="experiment"->"实验 · 独立旧记录"
-                    else->"测试 ${record.number}"
+                val heading=row()
+                heading.addView(NativeStyle.icon(this,"person",20),lp(20,24));space(heading,8)
+                heading.addView(label(person,16f,true).apply{
+                    setSingleLine(true);ellipsize=android.text.TextUtils.TruncateAt.END
+                    maxWidth=dp((resources.configuration.screenWidthDp/3).coerceIn(160,360))
+                    tooltipText=person
+                },lp(-2,28));space(heading,10)
+                heading.addView(NativeStyle.badge(this,if(record.mode=="experiment")"实验" else "测试 ${record.number}"),lp(-2,22))
+                heading.addView(View(this),lp(0,1,1f));space(heading,12)
+                heading.addView(label(group.startedAt.replace('T',' ').take(19),12f).apply{
+                    gravity=Gravity.END or Gravity.CENTER_VERTICAL;setTextColor(NativeStyle.muted)
+                    setSingleLine(true);ellipsize=android.text.TextUtils.TruncateAt.END;tooltipText=group.startedAt
+                },lp(164,28))
+                item.addView(heading)
+                if(record.mode=="experiment"){
+                    val details=if(group.groupedExperiment)"现有 ${group.observedSegments} / ${group.expectedSegments} 段${if(group.observedSegments<group.expectedSegments)"（未齐）" else ""}" else "独立实验记录"
+                    item.addView(label(details,13f).apply{
+                        setTextColor(NativeStyle.muted);setPadding(dp(28),0,0,0)
+                    },lp(-1,20))
                 }
-                item.addView(label(person,17f,true));item.addView(label("${group.startedAt}  $title",16f));gap(item)
-                group.records.forEach{part->
+                gap(item,4);divider(item)
+                group.records.forEachIndexed{index,part->
                     val actions=row();val detail=column()
+                    val completed=part.stopReason=="completed" && part.acquisitionState!="recording_failed"
+                    val failed=part.acquisitionState=="recording_failed"
+                    val statusColor=if(completed)Color.rgb(5,169,126) else if(failed)NativeStyle.danger else NativeStyle.muted
+                    actions.addView(NativeStyle.icon(this,if(completed)"check" else if(failed)"alert" else "clock",18,statusColor),lp(18,24));space(actions,8)
                     val partName=if(part.mode=="experiment")"第 ${part.number} 段" else "测试 ${part.number}"
-                    detail.addView(label("$partName · ${HistoryGrouping.status(part)}",16f,true))
-                    detail.addView(label(part.startedAt,14f))
+                    detail.addView(label("$partName  ${HistoryGrouping.status(part)}",14f,true).apply{setTextColor(Color.rgb(51,82,122))},lp(-1,22))
+                    detail.addView(label(part.startedAt.replace('T',' ').take(19),11f).apply{setTextColor(NativeStyle.muted)},lp(-1,18))
                     actions.addView(detail,lp(0,-2,1f));space(actions)
-                    actions.addView(button("查看视频","history.video"){video(part.path)},lp(120,48))
-                    item.addView(actions);gap(item,8)
+                    actions.addView(button("查看视频","history.video"){video(part.path)}.apply{
+                        NativeStyle.decorateButton(this,"video","outline");textSize=13f
+                    },lp(96,34))
+                    item.addView(actions,lp(-1,44))
+                    if(index<group.records.lastIndex)divider(item)
                 }
-                val exportCaption=if(group.groupedExperiment)"导出本次实验 ZIP" else "导出 ZIP"
+                gap(item,8)
                 val recordActions=row()
-                recordActions.addView(button(exportCaption,"history.export-zip",true){
+                recordActions.addView(button("导出 ZIP","history.export-zip",true){
                     if(storageValid(state.settings.storageRoot))exportHistoryZip(record.path,state.settings.storageRoot)
                     else chooseDestination{uri->exportHistoryZip(record.path,uri)}
-                },lp(0,48,1f));space(recordActions)
+                }.apply{NativeStyle.decorateButton(this,"download","primary")},lp(0,36,1f));space(recordActions,10)
                 recordActions.addView(button("删除记录","history.delete-record"){
                     planHistoryDeletion(record.path,form.dialog)
-                }.apply{NativeStyle.styleActionButton(this,destructive=true)},lp(120,48))
+                }.apply{NativeStyle.decorateButton(this,"trash","danger");textSize=13f},lp(104,36))
                 item.addView(recordActions)
                 form.body.addView(item);gap(form.body)
             }
-        },onFailure={status.text=it.message ?: "记录读取失败"})}}
+        }
+        search.addTextChangedListener(object:android.text.TextWatcher{
+            override fun beforeTextChanged(value:CharSequence?,start:Int,count:Int,after:Int){}
+            override fun onTextChanged(value:CharSequence?,start:Int,before:Int,count:Int){safe{render()}}
+            override fun afterTextChanged(value:android.text.Editable?){}
+        })
+        type.onItemSelectedListener=listener{render()}
+        io.execute{val result=runCatching{host.history()};ui{if(form.dialog.isShowing)result.fold(onSuccess={records->
+            groups=HistoryGrouping.group(records);loaded=true;search.isEnabled=true;type.isEnabled=true;render()
+        },onFailure={count.text="读取失败";status.text=it.message ?: "记录读取失败"})}}
         (form.footer.getChildAt(0) as? Button)?.text="关闭"
-        action(form,"打开目录","history.open-folder"){sharedFolder()}
+        action(form,"打开目录","history.open-folder",true){sharedFolder()}
+        (form.footer.getChildAt(form.footer.childCount-1) as? Button)?.let{NativeStyle.decorateButton(it,"folder","primary")}
     }
     private fun planHistoryDeletion(path:String,manager:Dialog){
         if(cameraBusy || experiment!=null || deletingRecords || exportingRecords || uploadingRecords){toast("请等待当前操作完成后再删除记录");return}
@@ -826,7 +944,7 @@ class MainActivity : Activity() {
     }
     override fun onDestroy(){
         destroying=true;dialogs.toList().forEach{it.dismiss()};dialogs.clear();folderAction=null;imageAction=null;permissionAction=null
-        uploadDialog?.dismiss();uploadDialog=null
+        uploadDialog?.dismiss();uploadDialog=null;homeDashboard=null
         if(::transfer.isInitialized)transfer.close()
         restoreQuietMode()
         val active=experiment;if(active!=null)active.dispose() else if(::host.isInitialized)host.release()

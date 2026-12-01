@@ -268,6 +268,7 @@ def check_standalone_video(root, window, app, source):
     destination = root / '注视坐标.txt'
     window.device_choice.setCurrentIndex(window.device_choice.findData('cpu'))
     window.cpu_threads.setValue(2)
+    window.set_video_processing_enabled(True)
     window.video_button.click()
     page = window.video_page
     assert [page.models.itemData(index) for index in range(page.models.count())] == [
@@ -389,9 +390,10 @@ def check_model_settings(window, app):
 
     expected = ('gc_full', 'foundation_gaze_dinov2', 'affnet_mixed')
     assert SUPPORTED_MODELS == expected and DEFAULT_PROCESSING_MODEL_ID == 'gc_full'
-    dialog = ProcessingProfileDialog(window.processing_profiles, window.profile_choice.currentData(), window)
+    dialog = ProcessingProfileDialog(window.processing_profiles, window.profile_choice.currentData(), window,
+                                     recycle_available=True, video_processing_enabled=window.video_processing_enabled)
     tabs = dialog.findChild(QTabWidget)
-    assert [tabs.tabText(index) for index in range(tabs.count())] == ['实验设置', '模型设置']
+    assert [tabs.tabText(index) for index in range(tabs.count())] == ['实验设置', '模型设置', '回收站', '额外功能']
     page = dialog.model_settings
     page.models_changed.connect(window.refresh_processing_models)
     assert tuple(page.models.itemData(i) for i in range(page.models.count())) == expected
@@ -604,6 +606,8 @@ def run(output):
             experiment_buttons = window.main_scroll.widget().findChildren(QPushButton)
             assert all(button.text() not in ('高级参数', '检测设备') for button in experiment_buttons)
             result['checks'].append('Experiment page omits the advanced panel and still auto-detects hardware')
+            assert window.video_button.isHidden() and window.compact_video.isHidden()
+            assert window.set_video_processing_enabled(True)
             window.video_button.click()
             assert window.video_button.isChecked() and window.video_page.isVisible()
             assert not window.stats_panel.isVisible()

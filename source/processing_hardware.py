@@ -127,7 +127,7 @@ def _preferences_root(root):
 def default_preferences(*, cpu_count=None):
     cores = max(1, (os.cpu_count() or 1) if cpu_count is None else int(cpu_count))
     return dict(version=1, device='auto', jobs=min(8, max(1, cores // 4)), cpu_threads=cores,
-                retain_raw_rgb=True)
+                retain_raw_rgb=True, video_processing_enabled=False, ui_font_size=13)
 
 
 def _validated_preferences(value, *, cpu_count=None):
@@ -145,6 +145,11 @@ def _validated_preferences(value, *, cpu_count=None):
         out['cpu_threads'] = min(budget, out['cpu_threads'])
     if isinstance(value.get('retain_raw_rgb'), bool):
         out['retain_raw_rgb'] = value['retain_raw_rgb']
+    if isinstance(value.get('video_processing_enabled'), bool):
+        out['video_processing_enabled'] = value['video_processing_enabled']
+    font_size = value.get('ui_font_size')
+    if isinstance(font_size, int) and not isinstance(font_size, bool):
+        out['ui_font_size'] = min(18, max(11, font_size))
     return out
 
 

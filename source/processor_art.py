@@ -214,7 +214,32 @@ class ProcessorIllustration(QWidget):
 
 
 def _extra_icon(painter, name):
-    if name == 'flask':
+    if name == 'edit':
+        painter.drawPath(_path((4,16),(16,4),(20,8),(8,20),(3,21),(4,16),closed=True))
+        painter.drawLine(QPointF(13,7),QPointF(17,11));painter.drawLine(QPointF(4,16),QPointF(8,20))
+    elif name == 'monitor':
+        painter.drawRoundedRect(QRectF(3,4,18,13),1.5,1.5)
+        painter.drawLine(QPointF(12,17),QPointF(12,21));painter.drawLine(QPointF(8,21),QPointF(16,21))
+    elif name == 'video':
+        painter.drawRoundedRect(QRectF(3,6,12,12),2,2)
+        painter.drawPath(_path((15,10),(21,7),(21,17),(15,14),closed=True))
+    elif name == 'refresh':
+        painter.drawPath(_path((19,9),(16,3,8,3,5,8),(1,15,8,22,15,19),(19,17,20,14)))
+        painter.drawPath(_path((19,4),(19,9),(14,9)))
+    elif name == 'database':
+        painter.drawEllipse(QRectF(4,3,16,6))
+        painter.drawPath(_path((4,6),(4,18),(4,22,20,22,20,18),(20,6)))
+        painter.drawPath(_path((4,12),(4,16,20,16,20,12)))
+    elif name == 'archive':
+        painter.drawRoundedRect(QRectF(3,4,18,5),1,1)
+        painter.drawPath(_path((5,9),(5,20),(19,20),(19,9)))
+        painter.drawLine(QPointF(9,13),QPointF(15,13))
+    elif name == 'scan':
+        for x,y,dx,dy in ((3,3,1,1),(21,3,-1,1),(3,21,1,-1),(21,21,-1,-1)):
+            painter.drawPath(_path((x+5*dx,y),(x,y),(x,y+5*dy)))
+    elif name == 'help':
+        painter.drawEllipse(QRectF(3,3,18,18));painter.drawPath(_path((9,9),(9,5,16,5,15,10),(14,12,12,11,12,15)));painter.drawPoint(QPointF(12,18))
+    elif name == 'flask':
         painter.drawPath(_path((8, 3), (16, 3)))
         painter.drawPath(_path((10, 3), (10, 9), (4.5, 18.5), (3.5, 21, 6, 21),
                                (18, 21), (20.5, 21, 19.5, 18.5), (14, 9), (14, 3)))

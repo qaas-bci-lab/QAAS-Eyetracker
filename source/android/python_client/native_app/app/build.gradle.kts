@@ -6,8 +6,8 @@ android {
         applicationId = "org.qaas.eyetracker"
         minSdk = 26
         targetSdk = 35
-        versionCode = 2026120101
-        versionName = "2026.12.01.1"
+        versionCode = 2026120103
+        versionName = "2026.12.01.3"
         ndk { abiFilters += listOf("arm64-v8a") }
     }
     compileOptions {

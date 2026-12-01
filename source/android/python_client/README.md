@@ -1,8 +1,12 @@
 # QAAS-Eyetracker 平板采集端
 
-当前采集端为原生 Android 应用，源码位于 [native_app](native_app)，版本 `2026.12.01.1`。支持 Android 8.0 及以上的 ARM64 平板，主要适配小米 Pad 8，无需 Python 或 Kivy 运行时。
+当前采集端为原生 Android 应用，源码位于 [native_app](native_app)，版本 `2026.12.01.3`。支持 Android 8.0 及以上的 ARM64 平板，主要适配小米 Pad 8，无需 Python 或 Kivy 运行时。
 
 安装包从 [GitHub Releases](https://github.com/qaas-bci-lab/QAAS-Eyetracker/releases/latest) 下载。源码仓库不存放 APK、签名材料、模型权重或采集数据。
+
+## 本轮更新
+
+首页改为居中的单卡片布局，左侧切换实验／测试；相机、屏幕、实际存储容量及连接状态集中在底部一行。历史记录和上传弹窗扩大，支持分组搜索、全部／实验／测试筛选，保留人员／实验多选、固定操作按钮与上传进度。滚动条与控件之间增加留白，导出操作统一显示“导出 ZIP”。
 
 ## 采集流程
 

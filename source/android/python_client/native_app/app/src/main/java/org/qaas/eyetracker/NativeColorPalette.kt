@@ -113,7 +113,7 @@ class NativeColorPalette(private val activity: Activity, initialArgb: Int,
         header.addView(NativeStyle.closeButton(activity) { dialog.dismiss() }.apply { contentDescription = "$prefix.close" }, LinearLayout.LayoutParams(dp(48), dp(48)))
         card.addView(header); card.addView(NativeStyle.gap(activity, size = 16))
         val body = NativeStyle.column(activity)
-        val scroll = ScrollView(activity).apply { contentDescription = "$prefix.controls"; addView(body) }
+        val scroll = NativeStyle.scroll(activity, body).apply { contentDescription = "$prefix.controls" }
         card.addView(scroll, LinearLayout.LayoutParams(-1, 0, 1f))
         val original = PaletteSwatchView(activity).apply { colorValue = selection.originalArgb; contentDescription = "$prefix.original" }
         val current = PaletteSwatchView(activity).apply { colorValue = selection.argb; contentDescription = "$prefix.preview" }

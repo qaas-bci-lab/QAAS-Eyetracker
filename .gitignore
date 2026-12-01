@@ -40,6 +40,7 @@
 **/processed/
 **/test_processed/
 **/test_batch_results/
+**/.qaas-recycle/
 **/processing_results/
 **/participant_history.json
 **/settings.json
